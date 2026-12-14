@@ -1,0 +1,3 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'>
+<rect x='100' y='100' width='824' height='824' rx='185' fill='#0F172A'/>
+<g stroke-linejoin='round' stroke-width='40'><polygon points='328,252 696,252 512,436' fill='#FBBF24' stroke='#FBBF24'/><polygon points='772,328 772,696 588,512' fill='#475569' stroke='#475569'/><polygon points='696,772 328,772 512,588' fill='#94A3B8' stroke='#94A3B8'/><polygon points='252,696 252,328 436,512' fill='#475569' stroke='#475569'/></g></svg>

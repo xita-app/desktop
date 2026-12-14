@@ -1,0 +1,8 @@
+.build/
+dist/
+*.xcodeproj
+.swiftpm/
+
+# Rust 전환 롤백 후 남은 빌드 잔여물 (정리 대상 — git 에만 안 올라가게)
+/target/
+/vendor/

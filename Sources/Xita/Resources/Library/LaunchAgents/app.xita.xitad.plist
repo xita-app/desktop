@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Xita.app 가 이 plist 로 데몬을 등록한다 (desktop/Sources/Xita/Setup.swift, SMAppService).
+     등록한 앱이 macOS 권한(전체 디스크 접근 등)의 주체가 되어, Xita 하나만 허용하면 앱·데몬이 다 쓰게 된다.
+
+     정적 파일이라 사용자 경로(홈·로그 셸 PATH)를 쓸 수 없다:
+     - 실행 파일은 번들 상대경로 (BundleProgram) — 앱을 옮겨도 따라간다.
+     - 로그와 PATH 는 데몬이 시작할 때 스스로 정한다 (XITA_BUNDLED_AGENT=1, xita-daemon main.rs).
+     API 키는 넣지 않는다: xitad 는 $XITA_HOME/auth.toml (xita auth set) 에서 읽는다. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>app.xita.xitad</string>
+  <key>BundleProgram</key><string>Contents/Helpers/xitad</string>
+  <key>ProgramArguments</key>
+  <array><string>xitad</string><string>serve</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>XITA_BUNDLED_AGENT</key><string>1</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+</dict>
+</plist>
