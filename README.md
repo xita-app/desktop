@@ -6,6 +6,18 @@ The macOS SwiftUI client for **XITA** — a **product progress and release manag
 
 Manage products, work items, milestones, releases, launch readiness, decisions, insights, revenue, and notes in one place. **xita desktop** talks exclusively to the local `xitad` daemon over HTTP/SSE and never reads or writes workspace files directly. The CLI and daemon live in [xita-app/core](https://github.com/xita-app/core).
 
+## Screenshots
+
+### Portfolio Overview
+![XITA Overview](docs/images/xita-web-home.png)
+
+### Product Detail & Workspace Chat
+![XITA Product Detail](docs/images/xita-web-product.png)
+![XITA Product Chat](docs/images/xita-web-chat.png)
+
+### Revenue Dashboard
+![XITA Revenue](docs/images/xita-web-revenue.png)
+
 ## Install (macOS, Apple Silicon)
 
 ```sh

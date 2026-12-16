@@ -6,6 +6,18 @@
 
 제품·할 일·마일스톤·출시·출시 준비·결정·인사이트·수익·메모를 한곳에서 관리합니다. **xita 데스크탑**은 로컬 데몬 `xitad`와 HTTP·SSE로만 통신하며 workspace 파일을 직접 읽거나 쓰지 않습니다. CLI와 데몬은 [xita-app/core](https://github.com/xita-app/core)에 있습니다.
 
+## 미리보기
+
+### 현황 대시보드
+![XITA 현황](docs/images/xita-web-home.png)
+
+### 제품 개요 · 제품 채팅 워크스페이스
+![XITA 제품 개요](docs/images/xita-web-product.png)
+![XITA 제품 채팅](docs/images/xita-web-chat.png)
+
+### 수익 대시보드
+![XITA 수익](docs/images/xita-web-revenue.png)
+
 ## 설치 (macOS, Apple Silicon)
 
 ```sh
