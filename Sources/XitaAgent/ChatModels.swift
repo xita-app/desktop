@@ -284,6 +284,9 @@ public struct ChatItem: Identifiable, Equatable {
     public var output: String?
     /// 결과가 고친 파일 (edited·created·overwrote 첫 줄)
     public var change: ChatRules.FileChange?
+    /// 서브에이전트 진행 줄 식별용 자식 세션 id·표시 라벨
+    public var subagentSession: String?
+    public var subagentLabel: String?
     /// 시작한 때: 내 말 = 그 턴(작업)을 시작한 때
     public var startedAt: Date?
     /// 끝난 때: 내 말 = 그 턴이 끝난 때 (라이브 시계 닫을 때). 기록 턴은 멤버 줄 시각으로 턴 배치가 낸다

@@ -821,7 +821,7 @@ public final class ChatSession: ObservableObject {
      *   closeTurn 이 완료형으로 다시 쓴다. 줄에는 도구 이름·인자 path·결과 원문 일부·변경 파일을 같이 담는다(도구별 표시).
      *   변경 이유: 도구 실행 진행 상태와 결과를 묶음 머리에서 바로 파악할 수 있게 (소유자 2026-11-14). 영향 범위: 도구 묶음 머리 글자·묶음 안 줄 표시. */
     private func pushTool(_ child: ChatItem) {
-        let opens = child.text.hasPrefix("← todo_write")
+        let opens = child.text.hasPrefix("← todo_write") || child.tool == "subagent"
         if let last = items.last, !last.children.isEmpty {
             items[items.count - 1].children.append(child)
             if opens { items[items.count - 1].open = true }
@@ -908,6 +908,31 @@ public final class ChatSession: ObservableObject {
             let id = str("id")
             questions.removeAll { $0.id == id }
             if questionFailure?.id == id { questionFailure = nil }
+        case "subagent/start":
+            /* 서브에이전트 실시간 진행 (새)
+             * 변경 전 정책: 데스크탑 채팅은 subagent/start·subagent/progress 이벤트를 무시해 서브에이전트 진행을 볼 수 없었다.
+             * 변경 후 정책: subagent/start 시 도구 묶음을 자동으로 열어 "▸ 설명 · 시작" 줄을 넣고, subagent/progress 가
+             *   올 때마다 단계·도구 수·마지막 도구와 작업 대상 요약(detail)을 실시간 갱신한다.
+             * 변경 이유: 데스크탑 앱에서도 CLI·웹과 동일하게 서브에이전트 진행 내역을 바로 볼 수 있게.
+             * 영향 범위: 데스크탑 채팅 도구 묶음 펼침 및 서브에이전트 진행 줄. */
+            let label = str("description").isEmpty ? (str("kind").isEmpty ? "subagent" : str("kind")) : str("description")
+            var child = ChatItem(.tool, "▸ \(label) · 시작")
+            child.tool = "subagent"
+            child.subagentSession = str("session")
+            child.subagentLabel = label
+            pushTool(child)
+        case "subagent/progress":
+            let sid = str("session")
+            let steps = (v["steps"] as? NSNumber)?.uint64Value ?? 0
+            let calls = (v["tool_calls"] as? NSNumber)?.uint64Value ?? 0
+            let lastTool = str("last_tool")
+            let detail = str("detail")
+            let toolText = lastTool.isEmpty ? "" : (detail.isEmpty ? lastTool : "\(lastTool) \(detail)")
+            if let gi = items.lastIndex(where: { $0.children.contains(where: { $0.subagentSession == sid }) }),
+               let ci = items[gi].children.firstIndex(where: { $0.subagentSession == sid }) {
+                let label = items[gi].children[ci].subagentLabel ?? "subagent"
+                items[gi].children[ci].text = "▸ \(label) · \(steps)단계 · \(calls)도구" + (toolText.isEmpty ? "" : " · \(toolText)")
+            }
         case "request/retry":
             items.append(ChatItem(.notice, "다시 시도 \(v["attempt"] ?? "")"))
         case "notice":

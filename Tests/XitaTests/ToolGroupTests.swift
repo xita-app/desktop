@@ -85,4 +85,16 @@ final class ToolGroupTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         XCTAssertTrue(host.intrinsicContentSize.width > 0)
     }
+
+    func testSubagentOpensGroupAndUpdatesProgress() {
+        let s = ChatSession(daemon: { nil })
+        s.handle(SSE.Event(name: "tool/call", data: tool("agent", #"{"description":"코드 조사"}"#)))
+        s.handle(SSE.Event(name: "subagent/start", data: #"{"session":"sub-1","kind":"explore","description":"코드 조사"}"#))
+        XCTAssertEqual(s.items.count, 1)
+        XCTAssertTrue(s.items[0].open, "서브에이전트가 시작되면 묶음을 자동으로 펼쳐 둔다")
+        XCTAssertEqual(s.items[0].children.last?.text, "▸ 코드 조사 · 시작")
+
+        s.handle(SSE.Event(name: "subagent/progress", data: #"{"session":"sub-1","steps":2,"tool_calls":3,"last_tool":"read_file","detail":"src/lib.rs"}"#))
+        XCTAssertEqual(s.items[0].children.last?.text, "▸ 코드 조사 · 2단계 · 3도구 · read_file src/lib.rs")
+    }
 }
