@@ -941,6 +941,12 @@ public final class ChatSession: ObservableObject {
             items.append(ChatItem(.error, str("message")))
         case "request/fallback":
             items.append(ChatItem(.notice, "\(str("from")) 실패 · \(str("to")) 로 이어서"))
+            // 폴백 턴 동안 모델 표시도 넘어간 모델로 (턴 끝 summary 가 다시 맞춘다) — 웹과 같다
+            let to = str("to")
+            if let slash = to.firstIndex(of: "/"), slash != to.startIndex {
+                status.provider = String(to[..<slash])
+                status.model = String(to[to.index(after: slash)...])
+            }
         case "stop/blocked":
             items.append(ChatItem(.notice, "멈춤 막힘: \(str("reason"))"))
         case "steered":
