@@ -1210,8 +1210,16 @@ public final class ChatSession: ObservableObject {
             let input = v["input"] as? String ?? ""
             let n = v["images"] as? Int ?? 0
             let shown = n == 0 ? input : "\(input)\n[그림 \(n)장]"
-            if items.last?.kind != .user || items.last?.text != shown { items.append(ChatItem(.user, shown)) }
-            let start = (v["t"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+            /* 이미 그린 이 턴의 사용자 말 (변경, 2026-12-19)
+             * 변경 전 정책: 마지막 줄이 같은 사용자 말이 아니면 사용자 말을 붙였다.
+             * 변경 후 정책: 턴 도중 열면 데몬이 그 턴의 지금까지 기록(사용자 말·답·도구)을 준다 — 기록에서 온 사용자 줄 중
+             *   이 턴 시작(t) 이후 시각인 것이 있으면 붙이지 않는다. 옛 데몬(t 없음)·기록에 없을 때는 전과 같다.
+             * 변경 이유: 긴 작업 도중 다시 열면 이전 대화가 안 보이던 것을 고치면서(데몬 view_now), 사용자 말이 끝에 한 번 더 붙지 않게.
+             * 영향 범위: 지켜보기로 붙은 턴의 사용자 말 표시 하나. xita 웹 observe 와 같다. */
+            let serverStart = (v["t"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
+            let drawn = serverStart.map { t in items.contains { $0.kind == .user && $0.logged && ($0.at ?? .distantPast) >= t } } ?? false
+            if !drawn, items.last?.kind != .user || items.last?.text != shown { items.append(ChatItem(.user, shown)) }
+            let start = serverStart ?? Date()
             beginTurnClock(start)
             return
         default:

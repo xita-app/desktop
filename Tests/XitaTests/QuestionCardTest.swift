@@ -126,6 +126,29 @@ final class QuestionCardTest: XCTestCase {
         XCTAssertEqual(p.press(.escape, in: q), .dismiss, "Esc 는 답하지 않기")
     }
 
+    /// 카드 단추: [확정] 은 ↩ 와 같고, 여러 개 고르기는 하나 이상·직접 입력은 글이 있어야 누를 수 있다 (키보드 없이도 답하게)
+    func testConfirmButton() {
+        let q = ask()
+        var p = QuestionPicker()
+        XCTAssertTrue(p.canConfirm(in: q), "하나 고르기는 강조된 줄로 확정할 수 있다")
+        XCTAssertEqual(p.confirm(in: q), .move, "강조된 1번으로 확정 → 다음 질문")
+        XCTAssertEqual(p.index, 1)
+        XCTAssertFalse(p.canConfirm(in: q), "여러 개 고르기는 하나도 안 켰으면 누를 수 없다")
+        XCTAssertEqual(p.confirm(in: q), .ignore)
+        XCTAssertEqual(p.choose(2, in: q), .move)
+        XCTAssertTrue(p.canConfirm(in: q))
+        XCTAssertEqual(p.confirm(in: q), .send([.init(selected: ["A"]), .init(selected: ["Y"])]))
+
+        var t = QuestionPicker()
+        XCTAssertEqual(t.choose(3, in: q), .move)
+        XCTAssertEqual(t.custom, "")
+        XCTAssertFalse(t.canConfirm(in: q), "빈 직접 입력은 누를 수 없다")
+        t.custom = " 둘 다 "
+        XCTAssertEqual(t.confirm(in: q), .move)
+        XCTAssertEqual(t.answers[0], .init(selected: [], text: "둘 다"))
+        XCTAssertEqual(t.index, 1)
+    }
+
     // MARK: 답 본문 · 안내 줄
 
     func testAnswerBodyShape() throws {

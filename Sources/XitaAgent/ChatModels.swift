@@ -295,6 +295,8 @@ public struct ChatItem: Identifiable, Equatable {
     public var durationMs: Int?
     /// 이 줄의 시각(로그 또는 라이브 수신) — 메시지 보조 시각과 턴 끝 계산에 쓴다
     public var at: Date?
+    /// 데몬 기록(transcript)에서 온 줄인가 — `at` 이 서버 로그 시각이다 (watch/turn 사용자 말 중복 판정)
+    public var logged = false
 
     public init(_ kind: Kind, _ text: String, detail: String? = nil) {
         self.kind = kind
@@ -306,6 +308,7 @@ public struct ChatItem: Identifiable, Equatable {
     public init(line: Line) {
         self.init(Kind(rawValue: line.kind) ?? .notice, line.text)
         at = line.at.map { Date(timeIntervalSince1970: $0 / 1000) }
+        logged = line.at != nil
         if kind == .user { startedAt = at }
     }
 

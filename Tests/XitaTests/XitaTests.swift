@@ -100,6 +100,22 @@ final class StreamingTests: XCTestCase {
         old.observe(.init(name: "watch/turn", data: #"{"input":"옛 데몬 턴"}"#))
         XCTAssertEqual(old.items.last?.startedAt?.timeIntervalSinceNow ?? -99, 0, accuracy: 2, "t 가 없으면 받은 지금부터")
     }
+
+    /* 턴 도중 연 대화 — 데몬이 그 턴의 지금까지 기록을 준다 (2026-12-19)
+     * 기록에 이 턴 시작(t) 뒤 시각의 사용자 줄이 있으면 watch/turn 이 사용자 말을 한 번 더 붙이지 않는다. */
+    func testWatchedTurnDoesNotRepeatLoggedUserLine() {
+        let m = ChatSession { nil }
+        m.items = [ChatItem(line: Line(kind: "user", text: "계속", at: 1_000)), ChatItem(line: Line(kind: "assistant", text: "답", at: 1_500)),
+                   ChatItem(line: Line(kind: "user", text: "계속", at: 3_000)), ChatItem(line: Line(kind: "tool", text: "← shell Ok", at: 3_200))]
+        m.observe(.init(name: "watch/turn", data: #"{"input":"계속","t":2900}"#))
+        XCTAssertEqual(m.items.filter { $0.kind == .user }.count, 2, "이미 기록에 있는 이 턴의 말은 다시 붙이지 않는다")
+        // 쉬는 중 다른 화면이 같은 말로 새 턴을 시작 — 기록에는 아직 없다
+        let idle = ChatSession { nil }
+        idle.items = [ChatItem(line: Line(kind: "user", text: "계속", at: 1_000)), ChatItem(line: Line(kind: "assistant", text: "답", at: 1_500))]
+        idle.observe(.init(name: "watch/turn", data: #"{"input":"계속","t":4000}"#))
+        XCTAssertEqual(idle.items.last?.kind, .user, "지난 턴의 같은 말은 이 턴 것이 아니다")
+        XCTAssertEqual(idle.items.last?.text, "계속")
+    }
 }
 
 final class DecodingTests: XCTestCase {

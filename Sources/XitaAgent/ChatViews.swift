@@ -1072,6 +1072,26 @@ struct QuestionPicker: Equatable {
         return commit(Answer(selected: [it.options[n - 1].label]), in: q)
     }
 
+    /* 카드 단추 (새, 2026-12-19)
+     * 변경 전 정책: 여러 개 고르기 확정·직접 입력 확정은 ↩, 답하지 않기는 Esc, 이전 질문은 ← 로만 됐다.
+     * 변경 후 정책: 카드 아래 [이전](두 번째 질문부터)·[답하지 않기]·[확정], 직접 입력 중엔 [목록으로]·[확정]. 확정은 ↩ 와 같고,
+     *   여러 개 고르기는 하나 이상 켰을 때만, 직접 입력은 글이 있을 때만 누를 수 있다.
+     * 변경 이유: xita 웹(폰)은 키보드가 없어 확정할 수 없었다 — 앱도 같은 단추를 둔다 (소유자 2026-12-19).
+     * 영향 범위: 질문 카드 아래 단추 줄. 키 규칙·답 형식은 그대로. xita 웹 qButtons 와 같다. */
+    /// [확정] 을 누를 수 있나
+    func canConfirm(in q: AskQuestion) -> Bool {
+        guard let it = item(q) else { return false }
+        if let c = custom { return !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return !it.multiSelect || !checked.isEmpty
+    }
+
+    /// [확정]: 직접 입력 중이면 그 글로, 아니면 ↩ 와 같다
+    mutating func confirm(in q: AskQuestion) -> Effect {
+        guard canConfirm(in: q) else { return .ignore }
+        if let c = custom { return submit(c, in: q) }
+        return press(.enter, in: q)
+    }
+
     /// 직접 입력 칸에서 ↩: 글이 있으면 이 질문의 답(selected 는 빈 배열), 비었으면 칸을 닫고 목록으로
     mutating func submit(_ text: String, in q: AskQuestion) -> Effect {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1181,12 +1201,16 @@ struct QuestionCard: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(QuestionPicker.hint(multi: item.multiSelect, typing: picker.custom != nil,
-                                     sending: model.answeringQuestion == question.id))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 8) {
+                Text(QuestionPicker.hint(multi: item.multiSelect, typing: picker.custom != nil,
+                                         sending: model.answeringQuestion == question.id))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                buttons
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1261,6 +1285,30 @@ struct QuestionCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(on || check == true ? .isSelected : [])
         .accessibilityAction { choose(n) }
+    }
+
+    /// 카드 아래 단추 (QuestionPicker.canConfirm 주석)
+    @ViewBuilder private var buttons: some View {
+        let sending = model.answeringQuestion != nil
+        HStack(spacing: 6) {
+            if picker.custom != nil {
+                Button("목록으로") { picker.custom = nil; keyTicket += 1 }
+            } else {
+                if picker.index > 0 {
+                    Button("이전") { press(.left); keyTicket += 1 }
+                }
+                Button("답하지 않기") { press(.escape) }
+            }
+            Button("확정") {
+                guard !sending else { return }
+                act(picker.confirm(in: question))
+                keyTicket += 1
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!picker.canConfirm(in: question))
+        }
+        .controlSize(.small)
+        .disabled(sending)
     }
 
     private func press(_ key: ApprovalPicker.Key) {
