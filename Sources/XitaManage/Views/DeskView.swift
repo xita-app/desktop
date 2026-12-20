@@ -1019,6 +1019,9 @@ struct DeskChatBar: View {
         .task(id: chat.sessionID ?? "") {
             if chat.proposalTitle != nil, card == nil { await model.reloadDesk() }
         }
+        .onChange(of: chat.busy) { _, busy in
+            if !busy { Task { await model.reloadDesk() } }
+        }
     }
 
     private func bar(_ title: String, _ c: DeskCard?) -> some View {
