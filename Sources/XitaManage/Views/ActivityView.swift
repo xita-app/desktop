@@ -64,30 +64,71 @@ struct ActivityView: View {
 
     // ---- 커밋 탭 ------------------------------------------------------------
 
+    /* 커밋 날짜별 프로젝트 묶기 (변경)
+     * 변경 전 정책: 날짜별로 묶은 뒤 그 안의 커밋을 프로젝트 구분 없이 시각 역순으로 한 줄씩 나열했다.
+     * 변경 후 정책: 모든 제품 보기에서는 날짜 안에서 프로젝트별로 한 번 더 묶어 프로젝트 이름·건수 아래에 해당 커밋을 표시한다.
+     *   특정 제품 필터를 고른 경우에는 기존처럼 날짜 아래 바로 커밋을 나열한다.
+     * 변경 이유: 여러 프로젝트 커밋이 섞인 날짜별 활동에서 프로젝트별 변경 흐름을 한눈에 파악하기 쉽게 개선.
+     * 영향 범위: 활동 화면 커밋 탭(`commitsTab`)과 `ActivityLogic.groupedByProject`. */
     @ViewBuilder private var commitsTab: some View {
         if entries.isEmpty {
             emptyBox(loading ? "읽는 중…" : "커밋이 없습니다.")
+        } else if productFilter.isEmpty {
+            ForEach(ActivityLogic.groupedByProject(entries), id: \.date) { day in
+                XSection(day.date, count: day.count) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(day.projects, id: \.key) { group in
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    if model.item("products", group.product) != nil {
+                                        Button(group.app) { DeskNav.go(.product(group.product)) }
+                                            .buttonStyle(.link)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                    } else {
+                                        Text(group.app)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Text("\(group.rows.count)건")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.bottom, 4)
+                                Divider()
+                                ForEach(group.rows, id: \.rowId) { c in
+                                    commitRow(c)
+                                    if c.rowId != group.rows.last?.rowId { Divider() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             ForEach(ActivityLogic.grouped(entries), id: \.date) { day in
                 XSection(day.date, count: day.rows.count) {
                     VStack(spacing: 0) {
                         ForEach(day.rows, id: \.rowId) { c in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(c.hash).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                Text(c.title).font(.callout).lineLimit(1).truncationMode(.tail)
-                                Spacer(minLength: 8)
-                                if productFilter.isEmpty {
-                                    Text(c.app).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Text(String(c.when.dropFirst(11))).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
-                            }
-                            .padding(.vertical, 5)
+                            commitRow(c)
                             if c.rowId != day.rows.last?.rowId { Divider() }
                         }
                     }
                 }
             }
         }
+    }
+
+    private func commitRow(_ c: ChangelogEntry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(c.hash).font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(c.title).font(.callout).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 8)
+            Text(String(c.when.dropFirst(11))).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 5)
     }
 
     // ---- 타임라인 탭 ---------------------------------------------------------
@@ -271,5 +312,40 @@ enum ActivityLogic {
     static func grouped(_ entries: [ChangelogEntry]) -> [(date: String, rows: [ChangelogEntry])] {
         let dict = Dictionary(grouping: entries, by: \.date)
         return dict.keys.sorted(by: >).map { (date: $0, rows: dict[$0] ?? []) }
+    }
+
+    struct ProjectGroup: Equatable {
+        let key: String
+        let product: String
+        let app: String
+        let rows: [ChangelogEntry]
+    }
+
+    struct DayGroup: Equatable {
+        let date: String
+        let count: Int
+        let projects: [ProjectGroup]
+    }
+
+    /// 커밋을 날짜별로 묶고, 같은 날짜 안에서 프로젝트별로 한 번 더 묶는다 (가장 최근 커밋이 있는 프로젝트 먼저)
+    static func groupedByProject(_ entries: [ChangelogEntry]) -> [DayGroup] {
+        grouped(entries).map { day in
+            var order: [String] = []
+            var byKey: [String: (product: String, app: String, rows: [ChangelogEntry])] = [:]
+            for c in day.rows {
+                let key = c.product.isEmpty ? c.app : c.product
+                if byKey[key] == nil {
+                    order.append(key)
+                    byKey[key] = (product: c.product, app: c.app.isEmpty ? c.product : c.app, rows: [c])
+                } else {
+                    byKey[key]?.rows.append(c)
+                }
+            }
+            let projects = order.compactMap { k -> ProjectGroup? in
+                guard let g = byKey[k] else { return nil }
+                return ProjectGroup(key: k, product: g.product, app: g.app, rows: g.rows)
+            }
+            return DayGroup(date: day.date, count: day.rows.count, projects: projects)
+        }
     }
 }

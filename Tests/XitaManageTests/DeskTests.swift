@@ -225,8 +225,10 @@ final class DeskTests: DaemonCase {
         XCTAssertEqual(model.desk?.counts.working, 0)
         // 처리 줄에 있는 동안은 다른 동작이 막힌다 — 끝난 뒤엔 확인(done)으로 지난 것
         try await model.deskAct("a2", "done")
-        XCTAssertEqual(model.desk?.past.compactMap(\.card).first { $0.id == "a2" }?.status, "done")
-        XCTAssertEqual(XUI.deskPastLabel(try XCTUnwrap(card("a2", in: try XCTUnwrap(model.desk)))), "확인함")
+        let pastCard = try XCTUnwrap(model.desk?.past.compactMap(\.card).first { $0.id == "a2" })
+        XCTAssertEqual(pastCard.status, "done")
+        XCTAssertNotNil(pastCard.anySession, "지난 것 카드에서도 연결된 세션을 유지해 대화 보기를 띄울 수 있다")
+        XCTAssertEqual(XUI.deskPastLabel(pastCard), "확인함")
     }
 
     // ---- AppModel 보고함 상태 ----

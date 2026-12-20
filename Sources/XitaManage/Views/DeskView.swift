@@ -592,7 +592,16 @@ struct DeskCardView: View {
         Button("다시 처리") { confirmProcess = true }
     }
 
+    /* 지난 것 대화 보기 (변경)
+     * 변경 전 정책: 지난 것 카드에는 '다시 꺼내기'와 '할 일 보기/메모 보기'만 있었고, 연결된 대화를 보려면 우클릭 메뉴를 열어야 했다.
+     * 변경 후 정책: 카드에 연결된 세션(`card.anySession`)이 있으면 버튼 줄에 '대화 보기' 버튼을 함께 표시한다.
+     * 변경 이유: 완료·할 일 전환·삭제·미룸 이후에도 지난 결정의 논의·처리 대화를 바로 다시 열어 볼 수 있게 개선.
+     * 영향 범위: 보고함 지난 것 탭의 `DeskCardView.pastActions`. */
     @ViewBuilder private var pastActions: some View {
+        if let s = card.anySession {
+            Button("대화 보기") { open(s) }
+                .help("이 제안에서 나눈 대화를 봅니다")
+        }
         Button("다시 꺼내기") { run("reopen") }
             .help("결정할 것으로 되돌립니다")
         if let target = model.deskTarget(change: card.change, product: nil) {

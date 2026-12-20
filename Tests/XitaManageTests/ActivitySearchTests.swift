@@ -57,6 +57,23 @@ final class ActivitySearchTests: XCTestCase {
         XCTAssertTrue(ActivityLogic.grouped([]).isEmpty)
     }
 
+    func testChangelogGroupsByDateThenProjectPreservingRecencyOrder() {
+        let entries = [
+            commit("2026-11-16", product: "b", hash: "4"),
+            commit("2026-11-16", product: "a", hash: "3"),
+            commit("2026-11-16", product: "b", hash: "2"),
+            commit("2026-11-15", product: "a", hash: "1"),
+        ]
+        let days = ActivityLogic.groupedByProject(entries)
+        XCTAssertEqual(days.map(\.date), ["2026-11-16", "2026-11-15"])
+        XCTAssertEqual(days[0].count, 3)
+        XCTAssertEqual(days[0].projects.map(\.product), ["b", "a"], "같은 날짜 안에서 최근 커밋 프로젝트 먼저")
+        XCTAssertEqual(days[0].projects[0].rows.map(\.rowId), ["b/4", "b/2"], "프로젝트 안 커밋 순서 유지")
+        XCTAssertEqual(days[0].projects[1].rows.map(\.rowId), ["a/3"])
+        XCTAssertEqual(days[1].projects.map(\.product), ["a"])
+        XCTAssertTrue(ActivityLogic.groupedByProject([]).isEmpty)
+    }
+
     func testEventLabelsMatchWeb() {
         XCTAssertEqual(ActivityLogic.label("CHANGE_CREATED"), "할 일 생성")
         XCTAssertEqual(ActivityLogic.label("MAJOR_DECISION"), "결정")
