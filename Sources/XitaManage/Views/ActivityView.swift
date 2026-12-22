@@ -121,8 +121,9 @@ struct ActivityView: View {
         }
     }
 
+    // 해시·제목·시간은 글자 크기가 달라 기준선이 아니라 세로 중심으로 맞춘다 (기준선으로 두면 작은 글자의 중심이 내려간다)
     private func commitRow(_ c: ChangelogEntry) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Text(c.hash).font(.caption.monospaced()).foregroundStyle(.secondary)
             Text(c.title).font(.callout).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 8)
