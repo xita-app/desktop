@@ -41,8 +41,18 @@ public final class ChatSession: ObservableObject {
     @Published public var lastError: String?
     /// 마지막 응답 뒤의 "다음 말" 제안 (CLI 와 같은 것). 입력창 위 카드로 보인다 — 눌러 입력창에만 넣는다
     @Published public var suggestion: String?
-    /// 응답이 끝나면 차례로 보낼 말 (queue)
+    /* 대기열은 데몬이 가진다 (변경, 2026-12-21)
+     * 변경 전 정책: 응답 중에 보낸 말을 `queued` 에 화면 메모리로 쌓아 두고, 턴이 끝나면(`afterTurn`) 차례로 보냈다. 창이 닫히거나
+     *   숨으면 끝을 못 받아 대기열이 실행되지 않았다.
+     * 변경 후 정책: 응답 중에 보낸 말은 바로 데몬에 넣는다(`POST /turn` 이 202 로 대기열에 받는다). `queued` 는 데몬 대기열의 거울로
+     *   `queue` 지켜보기 이벤트로 맞춘다 — 턴이 끝나면 데몬이 순서대로 돌린다. 빼기·고치기·지금 반영·계속·비우기는 `POST /queue` 로 한다.
+     *   취소·오류로 턴이 끝나면 데몬이 대기열을 멈추고(`queueHeld`) 알린다 — '계속'을 눌러야 진행한다. steer 는 그대로.
+     * 변경 이유: 화면이 숨어도 작업이 끝나면 다음 메시지가 자동으로 실행되게 (소유자 2026-12-21).
+     * 영향 범위: 에이전트 대화 창·제품 화면 채팅의 대기열. */
+    /// 데몬 대기열의 거울 (queue)
     @Published public var queued: [Queued] = []
+    /// 데몬이 대기열을 멈춰 둔 상태(앞 턴이 취소·오류로 끝남) — '계속'을 눌러야 진행한다
+    @Published public var queueHeld = false
     /// 응답 중에 지금 턴으로 보낸 말 (steer). 데몬이 반영(`steered`)하면 뺀다
     private var steering: [String] = []
     /// 마지막 턴이 끝난 이유 (`Cancelled` 면 queue 를 보내지 않는다)
@@ -95,6 +105,8 @@ public final class ChatSession: ObservableObject {
         public let images: [ImagePart]
         /// 대화에 사용자 말로 이미 그렸나 (반영 못 한 steer)
         public let shown: Bool
+        /// 데몬 대기열이 매긴 번호 — 있으면 이 말은 데몬이 가지고 있고 여기는 거울이다 (그림은 개수만 안다)
+        public var serverID: Int? = nil
     }
 
     /// 세션을 열 폴더 (nil = 데몬 기본 폴더)
@@ -316,9 +328,9 @@ public final class ChatSession: ObservableObject {
         startTurn(session: sid, input: input, images: images)
     }
 
-    /// 응답이 끝나면 보낼 말로 넣는다 (응답 중이 아니면 바로 보낸다)
+    /// 응답 중일 때 보낼 말로 넣는다 — 데몬 대기열에 바로 넣는다(202). 응답 중이 아니면 바로 보낸다
     public func enqueue(_ text: String) {
-        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         suggestion = nil
         let images = attachments
         guard !input.isEmpty || !images.isEmpty else { return }
@@ -328,7 +340,60 @@ public final class ChatSession: ObservableObject {
             return
         }
         attachments = []
-        queued.append(Queued(input: input.isEmpty ? "(image)" : input, images: images, shown: false))
+        if input.isEmpty { input = "(image)" }
+        guard let sid = sessionID, let d = daemon() else {
+            queued.append(Queued(input: input, images: images, shown: false))
+            return
+        }
+        let text = input
+        Task {
+            do {
+                _ = try await d.enqueueTurn(session: sid, input: text, images: images, origin: origin)
+            } catch {
+                // 넣지 못했다 — 글과 그림을 칸에 되돌려 잃지 않게. 409 는 데몬이 아는 도는 턴이 없는데 세션이 잠긴 때(멈춘 워커)
+                draft = [text == "(image)" ? "" : text, draft ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                attachments.append(contentsOf: images)
+                if case Daemon.Failure.http(409, _) = error {
+                    items.append(ChatItem(.notice, "이 대화에서 응답이 이미 진행 중입니다 · 멈춤 뒤 다시 보내 주세요"))
+                } else {
+                    lastError = "대기열에 넣지 못했습니다 — \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    /// 데몬 대기열 상태(`queue` 지켜보기 이벤트)를 거울에 넣는다. 멈춤으로 바뀌면 알린다
+    func setQueue(_ v: [String: Any]) {
+        queued = (v["queue"] as? [[String: Any]] ?? []).map { m in
+            Queued(
+                input: m["input"] as? String ?? "",
+                images: Array(repeating: ImagePart(media_type: "image/png", data: ""), count: (m["images"] as? Int) ?? 0),
+                shown: false,
+                serverID: m["id"] as? Int)
+        }
+        let held = (v["held"] as? Bool) ?? false
+        if held && !queueHeld {
+            items.append(ChatItem(.notice, "앞 작업이 멈춰서(취소·오류·재시작) 남은 대기열이 멈춰 있습니다 · 대기열의 '계속'을 누르면 이어서 보냅니다"))
+        }
+        queueHeld = held
+    }
+
+    /// 멈춘 대기열을 푼다 — 데몬이 다음 말을 돌린다
+    public func continueQueue() {
+        guard let sid = sessionID else { return }
+        Task { _ = await run { try await $0.queueAction(session: sid, "continue") } }
+    }
+
+    /// 대기열을 모두 비운다
+    public func clearQueue() {
+        guard let sid = sessionID else { return }
+        Task { _ = await run { try await $0.queueAction(session: sid, "clear") } }
+    }
+
+    /// 데몬 대기열에서 한 말을 뺀다 (실패해도 거울은 다음 `queue` 이벤트로 맞는다)
+    private func removeServer(_ m: Queued) {
+        guard let qid = m.serverID, let sid = sessionID else { return }
+        Task { _ = await run { try await $0.queueAction(session: sid, "remove", id: qid) } }
     }
 
     /* 대기열 한 줄 다루기 (새)
@@ -337,9 +402,10 @@ public final class ChatSession: ObservableObject {
      *   즉시 전송은 응답 중이고 그림이 없을 때만 (steer 는 글만 받는다). xita 웹 대기열과 같다.
      * 변경 이유: 쌓아 둔 말을 고치거나 지우거나 바로 반영하게 (소유자 2026-11-05).
      * 영향 범위: 에이전트 대화 창·제품 화면 채팅의 대기열. 응답이 끝난 뒤 차례로 보내는 동작은 그대로. */
-    /// 대기열의 말을 지금 턴에 끼워 넣는다 (그림이 붙었거나 응답 중이 아니면 그대로 둔다)
+    /// 대기열의 말을 지금 턴에 끼워 넣는다 (그림이 붙었거나 응답 중이 아니면 그대로 둔다).
+    /// 데몬이 가진 말은 먼저 대기열에서 뺀 뒤 끼워 넣는다 — 끼우지 못하면(턴이 막 끝남) 안내만 남긴다
     public func steerQueued(_ id: UUID) {
-        guard busy, let sid = sessionID, let i = queued.firstIndex(where: { $0.id == id }), queued[i].images.isEmpty else { return }
+        guard busy, let i = queued.firstIndex(where: { $0.id == id }), queued[i].images.isEmpty else { return }
         suggestion = nil
         let m = queued.remove(at: i)
         steering.append(m.input)
@@ -348,14 +414,29 @@ public final class ChatSession: ObservableObject {
             beginTurnClock()
         }
         struct Body: Encodable { let text: String }
-        Task { _ = await run { try await $0.post("/v1/sessions/\(sid)/steer", Body(text: m.input), as: [String: Bool].self) } }
+        guard let sid = sessionID, let d = daemon() else { return }
+        Task {
+            do {
+                if m.serverID != nil { _ = try await d.queueAction(session: sid, "remove", id: m.serverID) }
+                _ = try await d.post("/v1/sessions/\(sid)/steer", Body(text: m.input), as: [String: Bool].self)
+            } catch {
+                steering.removeAll { $0 == m.input }
+                items.append(ChatItem(.notice, "지금 반영하지 못했습니다 · 턴이 끝난 뒤 다시 보내 주세요: \(m.input)"))
+            }
+        }
     }
 
-    /// 대기열에서 뺀다. `restore` 면 글을 돌려주고 그림은 첨부로 되돌린다 (수정)
+    /// 대기열에서 뺀다. `restore` 면 글을 돌려주고 그림은 첨부로 되돌린다 (수정) — 데몬이 가진 말은 그림을 되돌리지 못한다
     @discardableResult
     public func takeQueued(_ id: UUID, restore: Bool) -> String? {
         guard let i = queued.firstIndex(where: { $0.id == id }) else { return nil }
         let m = queued.remove(at: i)
+        if m.serverID != nil {
+            removeServer(m)
+            guard restore else { return nil }
+            if !m.images.isEmpty { items.append(ChatItem(.notice, "그림 \(m.images.count)장은 대기열에서 빠졌습니다 · 다시 붙여 주세요")) }
+            return m.input == "(image)" ? "" : m.input
+        }
         guard restore else { return nil }
         attachments.append(contentsOf: m.images)
         return m.input == "(image)" ? "" : m.input
@@ -391,25 +472,14 @@ public final class ChatSession: ObservableObject {
         }
     }
 
-    /// 응답이 끝난 뒤: 반영 못 한 steer 는 queue 앞으로, 멈췄으면 queue 를 입력창으로, 아니면 다음 말을 보낸다
+    /// 응답이 끝난 뒤: 반영 못 한 steer 는 다시 보낸다 — 세션이 쉬고 있으면 바로 돌고, 다음 대기열 턴이 이미 도는 중이면 데몬 대기열에 쌓인다.
+    /// 대기열 자체는 데몬이 가지고 이어 보내므로(2026-12-21) 여기서 보내지 않는다
     private func afterTurn() async {
         // 끊긴 턴을 이어 받았거나 다른 턴에 붙어 아직 응답 중이면 그 턴이 끝날 때(endWatched) 다시 부른다
         guard !busy else { return }
-        queued.insert(contentsOf: steering.map { Queued(input: $0, images: [], shown: true) }, at: 0)
+        let leftover = steering
         steering = []
-        guard !queued.isEmpty, let sid = sessionID else { return }
-        if lastReason == "Cancelled" {
-            draft = queued.map(\.input).joined(separator: "\n")
-            attachments.append(contentsOf: queued.flatMap(\.images))
-            queued = []
-            items.append(ChatItem(.notice, "멈춰서 대기열을 입력창으로 돌려놓았습니다"))
-            return
-        }
-        let next = queued.removeFirst()
-        if !next.shown {
-            items.append(ChatItem(.user, next.images.isEmpty ? next.input : "\(next.input)\n[그림 \(next.images.count)장]"))
-        }
-        startTurn(session: sid, input: next.input, images: next.images)
+        for text in leftover { enqueue(text) }
     }
 
     /// ⌘V·끌어 놓기·클립 버튼으로 붙인 그림을 PNG 로 바꿔 다음 메시지와 함께 보낸다 (큰 그림은 데몬이 줄인다)
@@ -649,6 +719,14 @@ public final class ChatSession: ObservableObject {
         return .done
     }
 
+    /// 409 로 거절된 내 말을 데몬 대기열에 넣는다 — 못 넣으면(데몬이 아는 도는 턴이 없다) 입력창에 되돌린다
+    private func requeue(_ sid: String, input: String, images: [ImagePart]) async {
+        if let d = daemon(), (try? await d.enqueueTurn(session: sid, input: input, images: images, origin: origin)) != nil { return }
+        draft = [input == "(image)" ? "" : input, draft ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        attachments.append(contentsOf: images)
+        items.append(ChatItem(.notice, "다른 화면에서 응답 중이라 보낸 말은 입력창에 되돌렸습니다 · 멈춤 뒤 다시 보내 주세요"))
+    }
+
     /* 끊긴 내 턴 이어 받기 (새, 2026-12-05 — xita 웹 adopt 와 같다)
      * 변경 전 정책: 내 턴 스트림이 끊기면 오류 줄을 남기고 응답 중 표시를 풀었다. 지켜보기는 같은 origin 이벤트를 늘 걸러,
      *   데몬에서 계속 도는 내 턴의 나머지 출력·응답 중 표시·다시 보낸 확인·질문 카드가 보이지 않아 턴이 멈춘 것처럼 보였다.
@@ -706,14 +784,12 @@ public final class ChatSession: ObservableObject {
         if let i = items.lastIndex(where: { $0.kind == .user && $0.text == shown }) { items.remove(at: i) }
         guard sessionID == sid else { return }
         if busy {
-            // 지켜보기가 이미 그 턴을 그리고 있다
-            queued.insert(Queued(input: input, images: images, shown: false), at: 0)
-            items.append(ChatItem(.notice, "다른 화면에서 응답 중이라 보낸 말은 대기열에 두었습니다 · 응답이 끝나면 이어서 보냅니다"))
+            // 지켜보기가 이미 그 턴을 그리고 있다 — 데몬 대기열에 넣는다 (끝나면 데몬이 보낸다)
+            await requeue(sid, input: input, images: images)
             return
         }
         if await sessionBusy(sid) == true, sessionID == sid {
-            queued.insert(Queued(input: input, images: images, shown: false), at: 0)
-            items.append(ChatItem(.notice, "다른 화면에서 응답 중이라 보낸 말은 대기열에 두었습니다 · 응답이 끝나면 이어서 보냅니다"))
+            await requeue(sid, input: input, images: images)
             guard !busy else { return }
             watch(sid, resync: true)
             joinPending = true
@@ -1186,6 +1262,8 @@ public final class ChatSession: ObservableObject {
             if !busy, let sid = sessionID { Task { await reload(sid) } }
             return
         }
+        // 데몬 대기열 상태 (2026-12-21) — 쌓인 말과 멈춤 여부를 거울에 넣는다
+        if e.name == "queue" { setQueue(v); return }
         if let o = v["origin"] as? String, o == origin, !adoptOwn { return }
         switch e.name {
         case "watch/turn":

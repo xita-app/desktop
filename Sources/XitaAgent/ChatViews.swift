@@ -62,9 +62,28 @@ public struct ChatView: View {
             }
             if !model.queued.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("대기열 \(model.queued.count)개 · 응답이 끝나면 차례로 보냅니다")
+                    if model.queueHeld {
+                        /* 멈춘 대기열 (새, 2026-12-21) — 앞 턴이 취소·오류로 끝나 데몬이 멈춰 둔 상태: 계속·비우기
+                         * 변경 전 정책: 멈추면 대기열을 입력창으로 되돌렸다.
+                         * 변경 후 정책: 대기열은 데몬에 남고 멈춰 있다 — '계속'을 눌러야 다음 말을 보낸다(xita 웹과 같다).
+                         * 변경 이유: 화면이 숨어도 진행되는 데몬 대기열로 바꾸면서 (소유자 2026-12-21).
+                         * 영향 범위: 채팅 입력창 위 대기열 표시만. */
+                        HStack(spacing: 8) {
+                            Image(systemName: "pause.circle").foregroundStyle(.orange)
+                            Text("대기열이 멈춰 있습니다 · 앞 작업이 취소·오류·재시작으로 끝났습니다")
+                            Spacer(minLength: 8)
+                            Button("계속") { model.continueQueue() }.buttonStyle(.borderedProminent).controlSize(.small)
+                            Button("비우기") { model.clearQueue() }.buttonStyle(.bordered).controlSize(.small)
+                        }
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.10)))
+                    } else {
+                        Text("대기열 \(model.queued.count)개 · 응답이 끝나면 차례로 보냅니다")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(model.queued) { QueuedRow(item: $0, edit: edit) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -456,7 +475,7 @@ struct QueuedRow: View {
     let edit: (UUID) -> Void
 
     var body: some View {
-        let canSteer = model.busy && item.images.isEmpty
+        let canSteer = model.busy && item.images.isEmpty && !model.queueHeld
         HStack(spacing: 6) {
             Text(item.input)
                 .lineLimit(1)

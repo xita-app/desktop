@@ -106,36 +106,73 @@ final class ChatReconnectTests: XCTestCase {
         m.sessionID = nil
     }
 
-    func testConflictQueuesAndJoinsRunningTurn() async {
+    /* 겹침(409)·대기열은 데몬이 가진다 (변경, 2026-12-21)
+     * 변경 전 정책: 다른 화면의 턴과 겹치면 보낸 말을 화면 대기열에 두고, 그 턴이 끝나면 화면이 다시 보냈다(POST /turn 두 번째).
+     * 변경 후 정책: 겹친 말은 바로 데몬 대기열에 넣는다(POST /turn → 202). 화면의 대기열은 `queue` 지켜보기 이벤트의 거울이고,
+     *   그 턴이 끝나면 데몬이 그 말을 돌린다 — 화면은 지켜보기로 받아 그린다. 화면은 다시 보내지 않는다.
+     * 변경 이유: 화면이 숨어도 대기열이 실행되게 (소유자 2026-12-21).
+     * 영향 범위: 테스트만. */
+    func testConflictGoesToTheDaemonQueueAndRunsThere() async {
         let m = session()
         FakeXitad.busy = true
         FakeXitad.view = [("user", "남의 말"), ("assistant", "남의 답")]
-        var turns = 0
+        var posts = 0
         FakeXitad.onTurn = { p in
-            turns += 1
-            if turns == 1 { return p.reply(409, FakeXitad.json(["error": "session busy"])) }
-            p.open()
-            p.push(Self.sse("summary", Self.summary(nil)))
-            p.finish()
+            posts += 1
+            if posts == 1 { return p.reply(409, FakeXitad.json(["error": "session busy"])) }
+            p.reply(202, FakeXitad.json(["ok": true, "queued": true, "id": 1, "position": 1, "held": false]))
         }
         FakeXitad.onEvents = { p, n in
             p.open()
             guard n >= 2 else { return }
             p.push(Self.sse("watch/turn", ["origin": "other", "input": "남의 말"]))
+            p.push(Self.sse("queue", ["queue": [["id": 1, "input": "내 말", "images": 0]], "held": false]))
         }
         m.sessionID = "s"
         m.send("내 말")
-        await until("도는 턴에 붙기") { m.items.contains { $0.kind == .user && $0.text == "남의 말" } }
+        await until("도는 턴에 붙고 데몬 대기열이 보인다") {
+            m.items.contains { $0.kind == .user && $0.text == "남의 말" } && m.queued.map(\.input) == ["내 말"]
+        }
         XCTAssertTrue(m.busy)
-        XCTAssertEqual(m.queued.map(\.input), ["내 말"], "보낸 말은 대기열에")
-        XCTAssertFalse(m.items.contains { $0.kind == .user && $0.text == "내 말" }, "보내지 못한 말은 대화에서 뺀다")
+        XCTAssertEqual(posts, 2, "겹친 말은 데몬 대기열에 넣는다(409 뒤 202)")
+        XCTAssertEqual(m.queued.first?.serverID, 1, "거울 항목은 데몬 대기열 번호를 가진다")
+        XCTAssertFalse(m.items.contains { $0.kind == .user && $0.text == "내 말" }, "아직 보내지 않은 말은 대화에 없다")
         XCTAssertFalse(m.items.contains { $0.kind == .error }, "겹침은 오류 줄이 아니다")
         XCTAssertFalse(m.items.contains { $0.text.contains("409") }, "숫자 코드를 보이지 않는다")
 
-        FakeXitad.busy = false
+        // 남의 턴이 끝나면 데몬이 대기열의 말을 돌린다 — 화면은 지켜보기로 그리고 카드에서 뺀다
         FakeXitad.lastEvents?.push(Self.sse("summary", Self.summary("other")))
-        await until("끝난 뒤 대기열 보내기") { turns == 2 && m.queued.isEmpty && !m.busy }
-        XCTAssertTrue(m.items.contains { $0.kind == .user && $0.text == "내 말" }, "대기열에서 보낼 때 그린다")
+        await until("남의 턴이 끝남") { !m.busy }
+        FakeXitad.busy = true
+        FakeXitad.lastEvents?.push(Self.sse("watch/turn", ["input": "내 말"]))
+        FakeXitad.lastEvents?.push(Self.sse("queue", ["queue": [Any](), "held": false]))
+        await until("데몬이 돌리는 내 말이 보인다") {
+            m.busy && m.items.contains { $0.kind == .user && $0.text == "내 말" }
+        }
+        XCTAssertTrue(m.queued.isEmpty, "꺼내진 말은 대기열 카드에서 빠진다")
+        FakeXitad.lastEvents?.push(Self.sse("summary", Self.summary(nil)))
+        await until("내 턴이 끝남") { !m.busy }
+        XCTAssertEqual(posts, 2, "화면은 대기열을 다시 보내지 않는다 — 데몬이 돌렸다")
+        m.sessionID = nil
+    }
+
+    /* 멈춘 대기열 (2026-12-21) — 취소·오류로 끝나면 데몬이 대기열을 멈추고 알린다. '계속'은 데몬에 맡긴다 */
+    func testHeldQueueShowsNoticeAndContinueGoesToTheDaemon() async {
+        let m = session()
+        FakeXitad.queueCalls = 0
+        m.sessionID = "s"
+        m.setQueue(["queue": [["id": 7, "input": "다음 일", "images": 2]], "held": true])
+        XCTAssertEqual(m.queued.map(\.input), ["다음 일"])
+        XCTAssertEqual(m.queued.first?.images.count, 2, "그림은 개수만 안다")
+        XCTAssertTrue(m.queueHeld)
+        XCTAssertTrue(m.items.contains { $0.kind == .notice && $0.text.contains("대기열이 멈춰 있습니다") })
+        m.setQueue(["queue": [["id": 7, "input": "다음 일", "images": 2]], "held": true])
+        XCTAssertEqual(m.items.filter { $0.kind == .notice }.count, 1, "멈춤 알림은 한 번만")
+        m.continueQueue()
+        await until("계속 요청") { FakeXitad.queueCalls == 1 }
+        m.setQueue(["queue": [Any](), "held": false])
+        XCTAssertFalse(m.queueHeld)
+        XCTAssertTrue(m.queued.isEmpty)
         m.sessionID = nil
     }
 
@@ -200,6 +237,7 @@ final class FakeXitad: URLProtocol {
     private static var _onTurn: ((FakeXitad) -> Void)?
     private static var _onEvents: ((FakeXitad, Int) -> Void)?
     private static var _events = 0
+    private static var _queueCalls = 0
     private static weak var _lastEvents: FakeXitad?
 
     private static func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
@@ -208,6 +246,8 @@ final class FakeXitad: URLProtocol {
     static var onTurn: ((FakeXitad) -> Void)? { get { locked { _onTurn } } set { locked { _onTurn = newValue } } }
     static var onEvents: ((FakeXitad, Int) -> Void)? { get { locked { _onEvents } } set { locked { _onEvents = newValue } } }
     static var lastEvents: FakeXitad? { locked { _lastEvents } }
+    /// `POST /v1/sessions/s/queue` 가 몇 번 왔나 (대기열 조작 테스트)
+    static var queueCalls: Int { get { locked { _queueCalls } } set { locked { _queueCalls = newValue } } }
 
     static func reset() {
         locked {
@@ -216,6 +256,7 @@ final class FakeXitad: URLProtocol {
             _onTurn = nil
             _onEvents = nil
             _events = 0
+            _queueCalls = 0
             _lastEvents = nil
         }
     }
@@ -245,6 +286,9 @@ final class FakeXitad: URLProtocol {
             reply(200, Self.json(["sessions": [Any]()]))
         case ("POST", "/v1/sessions/s/turn"):
             if let f = Self.onTurn { DispatchQueue.main.async { f(self) } } else { reply(500, "{}") }
+        case ("POST", "/v1/sessions/s/queue"):
+            Self.locked { Self._queueCalls += 1 }
+            reply(200, Self.json(["ok": true, "queue": [Any](), "held": false]))
         case ("GET", "/v1/sessions/s/events"):
             let n = Self.locked { () -> Int in
                 Self._events += 1

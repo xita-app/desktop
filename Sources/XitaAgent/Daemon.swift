@@ -115,6 +115,42 @@ public struct Daemon: Sendable {
         }
     }
 
+    /* 대기열은 데몬이 가진다 (새, 2026-12-21)
+     * 변경 전 정책: 응답 중에 보낸 말은 화면 메모리에 쌓아 두고 턴이 끝날 때 보냈다 — 창이 닫히거나 숨으면 대기열이 실행되지 않았다.
+     * 변경 후 정책: `POST /turn` 이 바쁠 때 202 로 대기열에 넣고, 턴이 끝나면 데몬이 순서대로 돌린다. 상태는 `queue` 지켜보기 이벤트로 온다.
+     *   `POST /queue` {action: continue|clear|remove, id?} 로 멈춤을 풀거나 비우거나 한 말을 뺀다.
+     * 변경 이유: 화면이 숨어도 작업이 끝나면 다음 메시지가 자동으로 실행되게 (소유자 2026-12-21).
+     * 영향 범위: 데몬 호출 두 개. 턴 스트림·지켜보기는 그대로. */
+    public struct QueueItem: Decodable {
+        public let id: Int
+        public let input: String
+        public let images: Int?
+    }
+
+    /// 데몬 대기열 상태 — `POST /turn` 이 바쁠 때 돌려주는 `202 {queued, position}` 과 `POST /queue` 의 결과 `{queue, held}`
+    public struct QueueState: Decodable {
+        public let queued: Bool?
+        public let position: Int?
+        public let queue: [QueueItem]?
+        public let held: Bool?
+    }
+
+    /// 응답 중일 때 보낸 말을 데몬 대기열에 넣는다(202). 보내는 사이 턴이 끝나 이 요청이 바로 스트림으로 돌아오면 JSON 이 아니라
+    /// `Failure.decode` 로 실패한다 — 부르는 쪽이 글을 칸에 되돌린다
+    public func enqueueTurn(
+        session: String, input: String, images: [ImagePart] = [], origin: String? = nil
+    ) async throws -> QueueState {
+        try await send(
+            request("/v1/sessions/\(session)/turn", method: "POST", body: TurnBody(input: input, images: images, origin: origin)),
+            as: QueueState.self)
+    }
+
+    /// 대기열 조작 — continue (멈춤 풀기) · clear (모두 비우기) · remove (하나 빼기, `id`)
+    public func queueAction(session: String, _ action: String, id: Int? = nil) async throws -> QueueState {
+        struct Body: Encodable { let action: String; let id: Int? }
+        return try await post("/v1/sessions/\(session)/queue", Body(action: action, id: id), as: QueueState.self)
+    }
+
     /// 같은 세션의 턴을 지켜본다 (다른 화면이 보낸 턴도). 이벤트 data 에 `origin` 이 붙는다.
     public func watch(session: String) -> AsyncThrowingStream<SSE.Event, Error> {
         stream { try request("/v1/sessions/\(session)/events") }
