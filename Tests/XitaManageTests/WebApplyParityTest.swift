@@ -165,7 +165,7 @@ final class WebApplyParityTest: DaemonCase {
         try (lines.joined(separator: "\n") + "\n").write(toFile: mon + "/autopilot.jsonl", atomically: true, encoding: .utf8)
 
         let web = try await open()
-        await go(web, "#/desk/reports")
+        await go(web, "#/desk/past")
         await wait(600)
         let keys = await js(web, "[...document.querySelectorAll('#main .desk-rec')].map(n => n.dataset.id)") as? [String] ?? []
         XCTAssertEqual(keys.count, 2, "기록 2개가 보인다: \(keys)")
@@ -178,7 +178,7 @@ final class WebApplyParityTest: DaemonCase {
         await wait(300)
         let menu = await str(web, "[...document.querySelectorAll('#popmenu button')].map(b => b.textContent).join(' | ')")
         XCTAssertTrue(menu.contains("삭제"), "우클릭 메뉴에 삭제: \(menu)")
-        XCTAssertTrue(menu.contains("확인"), "확인(닫기)도 그대로 있다: \(menu)")
+        XCTAssertFalse(menu.contains("확인"), "자동 기록은 확인할 것이 없다: \(menu)")
         _ = await js(web, "[...document.querySelectorAll('#popmenu button')].find(b => b.textContent.includes('삭제'))?.click()")
         await wait(1500)
         let log = try String(contentsOfFile: mon + "/autopilot.jsonl", encoding: .utf8)

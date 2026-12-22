@@ -296,6 +296,9 @@ extension XUI {
     static func adviceIcon(_ kind: String?) -> String {
         switch (kind ?? "").lowercased() {
         case "revenue": return "dollarsign.circle"
+        case "marketing": return "megaphone"
+        case "store": return "bag"
+        case "pricing": return "tag"
         case "feature": return "sparkles"
         case "error": return "ant"
         case "release": return "paperplane"
@@ -307,6 +310,9 @@ extension XUI {
     static func adviceKindLabel(_ kind: String?) -> String {
         switch (kind ?? "").lowercased() {
         case "revenue": return "수익"
+        case "marketing": return "마케팅"
+        case "store": return "스토어"
+        case "pricing": return "가격"
         case "feature": return "기능"
         case "error": return "오류"
         case "release": return "출시"

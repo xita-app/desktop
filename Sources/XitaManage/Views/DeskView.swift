@@ -15,7 +15,16 @@ import XitaCoreBridge
  *   오른쪽 위 분석 모델·'AI 분석'과 마지막 분석 시각, 아래에 접힌 '근거가 된 신호'.
  * 변경 이유: 제안이 카드로 보이기만 해 너무 단순했다 — 대화로 묻고, AI 에게 맡기고, 보고만 확인하게 (소유자 2026-11-13).
  *   xita 웹의 같은 화면과 구성·문구·동작을 맞춘다.
- * 영향 범위: 사이드바 '보고함'(옛 '제안') 화면. 데이터는 데몬 `/v1/desk` (AppModel 의 보고함 읽기·동작). */
+ * 영향 범위: 사이드바 '보고함'(옛 '제안') 화면. 데이터는 데몬 `/v1/desk` (AppModel 의 보고함 읽기·동작).
+ *
+ * (변경, 2026-12-22) 확인만 누르는 보고 없애기
+ * 변경 전 정책: 자동 정리 기록과 모든 처리 결과가 '확인할 보고'에 쌓여 정할 것이 없어도 확인을 눌러야 했다.
+ *   제안은 온 순서대로 전부 보였고, 즉시 처리는 로컬 커밋에서 멈췄다.
+ * 변경 후 정책: '답할 보고'에는 실패했거나 소유자가 정할 것이 남은 처리만 온다. 자동 정리 기록은 '지난 것' 안에 확인 단추 없이 접어 둔다.
+ *   결정할 것은 매출 효과순 몇 개만 보이고 나머지는 '다음 제안'에 접는다. '승인'은 스토어 문구 반영·앱 배포까지,
+ *   '로컬까지만'은 전처럼 로컬 커밋까지. 나간 제안의 앞뒤 수치는 '지난 것'의 성적표에 보인다.
+ * 변경 이유: 의미 없는 확인을 없애고 성장 제안에 집중 (사용자 요청 2026-12-22). 웹과 같은 구성·문구.
+ * 영향 범위: 보고함 네 탭·홈 요약·제품 '이 제품 제안'·대화 위 제안 막대. */
 struct DeskView: View {
     @EnvironmentObject private var model: AppModel
     @Binding var selection: AppModel.Selection?
@@ -81,11 +90,11 @@ struct DeskView: View {
                 await model.reloadDesk()
             }
         }
-        .confirmationDialog("보고를 모두 확인할까요?", isPresented: $confirmAckAll, titleVisibility: .visible) {
-            Button("모두 확인") { ackAll() }
+        .confirmationDialog("답할 보고를 모두 닫을까요?", isPresented: $confirmAckAll, titleVisibility: .visible) {
+            Button("모두 닫기") { ackAll() }
             Button("취소", role: .cancel) {}
         } message: {
-            Text("처리 보고와 자동 정리 기록을 모두 확인한 것으로 닫습니다. 처리 보고는 '지난 것'에 남습니다.")
+            Text("보고는 '지난 것'에 남습니다.")
         }
     }
 
@@ -93,13 +102,13 @@ struct DeskView: View {
         switch t {
         case .decide: return "결정할 것 (\(model.deskDecideCount))"
         case .working: return "처리 중 (\(model.desk?.counts.working ?? 0))"
-        case .reports: return "확인할 보고 (\(model.desk?.counts.reports ?? 0))"
+        case .reports: return "답할 보고 (\(model.desk?.counts.reports ?? 0))"
         case .past: return "지난 것"
         }
     }
 
     private var subtitle: String {
-        "AI 팀이 올린 제안을 결정하고, 처리한 보고를 확인합니다"
+        "AI 팀이 올린 성장 제안을 결정합니다"
     }
 
     /// 마지막 분석: "규칙 기반 · 3분 전"
@@ -114,7 +123,7 @@ struct DeskView: View {
     @ViewBuilder private var workingTab: some View {
         let cards = (model.desk?.working ?? []).compactMap(\.card)
         if cards.isEmpty {
-            XEmpty("처리 중인 제안이 없습니다 — '즉시 처리'를 누르면 여기서 차례대로 처리합니다", icon: "gearshape.2")
+            XEmpty("처리 중인 제안이 없습니다 — '승인'을 누르면 여기서 차례대로 처리합니다", icon: "gearshape.2")
                 .padding(XUI.pad).xCardSurface()
         } else {
             LazyVStack(spacing: XUI.gap) {
@@ -132,7 +141,7 @@ struct DeskView: View {
                 AutopilotControl()
                 Spacer(minLength: 8)
                 if ackBusy { ProgressView().controlSize(.small) }
-                Button("모두 확인") { confirmAckAll = true }
+                Button("모두 닫기") { confirmAckAll = true }
                     .controlSize(.small)
                     .disabled(items.isEmpty || ackBusy)
             }
@@ -140,12 +149,10 @@ struct DeskView: View {
                 Label(ackError, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
             }
             if items.isEmpty {
-                XEmpty("확인할 보고가 없습니다 — 처리 결과와 자동 정리 기록이 여기로 옵니다", icon: "tray")
+                XEmpty("답할 보고가 없습니다 — 실패했거나 직접 정할 것이 남은 처리만 여기로 옵니다", icon: "tray")
                     .padding(XUI.pad).xCardSurface()
             } else {
                 ForEach(items.compactMap(\.card)) { c in DeskCardView(card: c, phase: .reported) }
-                let records = items.compactMap(\.record)
-                if !records.isEmpty { DeskNotesCard(records: records) }
             }
         }
     }
@@ -156,7 +163,7 @@ struct DeskView: View {
         Task {
             defer { ackBusy = false }
             do { try await model.deskAck(keys: [], all: true) } catch {
-                ackError = "모두 확인하지 못했습니다 — \(AppModel.deskMessage(error))"
+                ackError = "모두 닫지 못했습니다 — \(AppModel.deskMessage(error))"
             }
         }
     }
@@ -165,13 +172,17 @@ struct DeskView: View {
 
     @ViewBuilder private var pastTab: some View {
         let cards = (model.desk?.past ?? []).compactMap(\.card)
-        if cards.isEmpty {
-            XEmpty("아직 지난 결정이 없습니다", icon: "clock.arrow.circlepath")
-                .padding(XUI.pad).xCardSurface()
-        } else {
-            LazyVStack(spacing: XUI.gap) {
+        let outcomes = model.desk?.outcomes ?? []
+        let records = (model.desk?.log ?? []).compactMap(\.record)
+        LazyVStack(spacing: XUI.gap) {
+            if !outcomes.isEmpty { DeskOutcomesCard(rows: outcomes) }
+            if cards.isEmpty {
+                XEmpty("아직 지난 결정이 없습니다", icon: "clock.arrow.circlepath")
+                    .padding(XUI.pad).xCardSurface()
+            } else {
                 ForEach(cards) { c in DeskCardView(card: c, phase: .past) }
             }
+            if !records.isEmpty { DeskNotesCard(records: records) }
         }
     }
 }
@@ -186,15 +197,21 @@ enum DeskTab: String, CaseIterable, Identifiable {
 /// '결정할 것' 탭: 제안 카드
 struct DeskDecideTab: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showNext = false
 
     var body: some View {
         let cards = (model.desk?.decide ?? []).compactMap(\.card)
+        let next = (model.desk?.backlog ?? []).compactMap(\.card)
         /* 보이는 카드만 그리기 (변경, 2026-12-22)
          * 변경 전 정책: 보고함 네 탭이 카드를 일반 스택에 담아, 화면 밖 카드까지 열 때·갱신할 때마다 모두 그렸다.
          * 변경 후 정책: 지연 스택으로 보이는 카드만 그린다.
          * 변경 이유: 카드가 많으면 보고함이 늦게 열린다 (사용자 2026-12-22).
          * 영향 범위: 보고함 네 탭의 그리기 성능만. 내용·동작은 그대로다. */
         LazyVStack(alignment: .leading, spacing: XUI.gap) {
+            if model.desk?.paused == true {
+                Label("자동 조사가 꺼져 있어 새 제안이 올라오지 않습니다 — 설정에서 켤 수 있습니다", systemImage: "pause.circle")
+                    .font(.callout).foregroundStyle(XUI.caution)
+            }
             if cards.isEmpty {
                 XEmpty(model.desk?.analysis?.at == nil
                        ? "아직 분석 전입니다 — 'AI 분석'을 누르면 수익·기능·오류·출시 제안을 만듭니다"
@@ -203,6 +220,68 @@ struct DeskDecideTab: View {
             } else {
                 ForEach(cards) { c in DeskCardView(card: c, phase: .decide) }
             }
+            if !next.isEmpty {
+                DisclosureGroup("다음 제안 \(next.count)개 · 위에서 정하면 차례로 올라옵니다", isExpanded: $showNext) {
+                    LazyVStack(alignment: .leading, spacing: XUI.gap) {
+                        ForEach(next) { c in DeskCardView(card: c, phase: .decide) }
+                    }
+                    .padding(.top, 8)
+                }
+                .font(.callout)
+            }
+        }
+    }
+}
+
+/// 제안 성적표: 나간 제안마다 앞뒤 같은 기간의 수치
+struct DeskOutcomesCard: View {
+    @EnvironmentObject private var model: AppModel
+    let rows: [DeskOutcome]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("제안 성적표").font(.headline)
+                Text("나간 날 앞뒤 같은 기간 비교 · 다른 요인이 섞일 수 있습니다").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(rows) { o in
+                HStack(alignment: .top, spacing: 8) {
+                    XPill(Self.verdict(o.verdict).0, color: Self.verdict(o.verdict).1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(o.title ?? o.change).font(.callout).lineLimit(2)
+                        Text(detail(o)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(XUI.pad)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .xCardSurface()
+    }
+
+    private func detail(_ o: DeskOutcome) -> String {
+        let product: String? = o.product.map { model.item("products", $0)?.name ?? $0 }
+        let parts: [String?] = [product, XUI.adviceKindLabel(o.kind), o.shipped.map { "\($0) 나감" }, Self.change(o)]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "스토어 설치 30 → 60 (10일씩)"
+    static func change(_ o: DeskOutcome) -> String {
+        let days = o.days ?? 0
+        guard let b = o.before, let a = o.after else { return "\(days)일째, 7일이 지나면 비교합니다" }
+        let label = ["visitors": "스토어 방문", "orders": "판매", "ad_usd": "광고 수익"][o.measure ?? ""] ?? "스토어 설치"
+        let show = { (x: Double) in o.measure == "ad_usd" ? XUI.money(x) : "\(Int(x))" }
+        return "\(label) \(show(b[o.measure])) → \(show(a[o.measure])) (\(days)일씩)"
+    }
+
+    static func verdict(_ v: String?) -> (String, Color) {
+        switch v {
+        case "better": return ("좋아짐", .green)
+        case "worse": return ("나빠짐", .red)
+        case "same": return ("차이 없음", .secondary)
+        case "measuring": return ("재는 중", .blue)
+        default: return ("판단하기엔 적음", .secondary)
         }
     }
 }
@@ -217,7 +296,7 @@ extension AppModel {
     /// 보고함 '결정할 것' 개수 (제안)
     public var deskDecideCount: Int { desk?.counts.decide ?? 0 }
 
-    /// 사이드바 '보고함'·메뉴바 숫자 = 결정할 것 + 확인할 보고
+    /// 사이드바 '보고함'·메뉴바 숫자 = 결정할 것 + 답할 보고
     public var deskBadge: Int { deskDecideCount + (desk?.counts.reports ?? 0) }
 }
 
@@ -285,7 +364,7 @@ extension XUI {
     /// 지난 것 칸의 상태 말: 확인함 · 할 일로 · 삭제(이유) · 나중에(날짜)
     static func deskPastLabel(_ c: DeskCard) -> String {
         switch c.status {
-        case "done": return "확인함"
+        case "done": return "끝남"
         case "todo": return "할 일로"
         case "deleted": return "삭제" + (deskReasonLabel(c.reason).map { " · \($0)" } ?? "")
         case "later": return "나중에" + (DeskDates.short(c.until).map { " · \($0)까지" } ?? "")
@@ -347,6 +426,7 @@ struct DeskCardView: View {
     @State private var expanded = false
     @State private var busy: String?
     @State private var error: String?
+    @State private var confirmApprove = false
     @State private var confirmProcess = false
     @State private var confirmStop = false
     @State private var deleting = false
@@ -398,8 +478,14 @@ struct DeskCardView: View {
                 deleting = false
             }
         }
-        .confirmationDialog("즉시 처리할까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
-            Button("즉시 처리") { run("process") }
+        .confirmationDialog("승인할까요?", isPresented: $confirmApprove, titleVisibility: .visible) {
+            Button("승인하고 끝까지 실행") { run("process", ship: true) }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text(DeskCardView.approveMessage(productName))
+        }
+        .confirmationDialog("로컬까지만 처리할까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
+            Button("처리") { run("process") }
             Button("취소", role: .cancel) {}
         } message: {
             Text(DeskCardView.processMessage(productName))
@@ -421,7 +507,12 @@ struct DeskCardView: View {
         }
     }
 
-    /// 즉시 처리 확인 문구 (웹과 같은 말)
+    /// 승인 확인 문구 (웹과 같은 말)
+    static func approveMessage(_ product: String?) -> String {
+        "\(product.map { "\($0): " } ?? "")AI 가 끝까지 실행합니다. 검증을 통과하면 스토어 문구 반영과 앱 프로덕션 배포(심사 제출)까지 합니다. 가격 변경과 돈 쓰는 광고는 하지 않고 초안만 만들어 묻습니다."
+    }
+
+    /// 로컬까지만 처리 확인 문구 (웹과 같은 말)
     static func processMessage(_ product: String?) -> String {
         "AI 가 \(product ?? "기본 작업 폴더") 저장소에서 바로 처리하고 보고합니다. 로컬 커밋까지 하고 푸시·배포 같은 바깥 일은 하지 않습니다."
     }
@@ -484,6 +575,11 @@ struct DeskCardView: View {
             if let action = card.action, !action.isEmpty, stage == .decide || expanded {
                 Label(action, systemImage: "arrow.right.circle")
                     .font(.callout).lineLimit(expanded ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let gain = card.expected, !gain.isEmpty {
+                Text("기대 효과 · \(gain)" + (card.metric.map { " (볼 지표: \($0))" } ?? ""))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(expanded ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if stage == .past, !(card.note ?? "").isEmpty {
@@ -550,9 +646,11 @@ struct DeskCardView: View {
     @ViewBuilder private var decideActions: some View {
         Button(card.session == nil ? "물어보기" : "대화 열기") { ask() }
             .help("AI 와 이 제안을 대화로 따져 봅니다 (제품 저장소에서)")
-        Button("즉시 처리") { confirmProcess = true }
+        Button("승인") { confirmApprove = true }
             .buttonStyle(.borderedProminent)
-            .help("AI 가 바로 처리하고 보고합니다")
+            .help("AI 가 스토어 반영·배포까지 끝냅니다")
+        Button("로컬까지만") { confirmProcess = true }
+            .help("AI 가 처리하고 로컬 커밋에서 멈춥니다")
         Button("할 일로") { makeTodo() }
         // 바로 완료 (2026-12-09): 처리·할 일 없이 지난 것으로 옮긴다. 다시 꺼내기로 되돌린다 — 웹 deskCard 와 같다
         Button("완료") { run("done") }
@@ -636,14 +734,14 @@ struct DeskCardView: View {
 
     /// 데몬에 동작 하나. 실패는 카드 안에 빨간 글
     private func run(_ action: String, reason: String? = nil, note: String? = nil, until: String? = nil,
-                     message: String? = nil, then: ((DeskActResult) -> Void)? = nil) {
+                     message: String? = nil, ship: Bool = false, then: ((DeskActResult) -> Void)? = nil) {
         guard busy == nil else { return }
         busy = action
         error = nil
         Task {
             defer { busy = nil }
             do {
-                let out = try await model.deskAct(card.id, action, reason: reason, note: note, until: until, message: message)
+                let out = try await model.deskAct(card.id, action, reason: reason, note: note, until: until, message: message, ship: ship)
                 then?(out)
             } catch {
                 self.error = "\(DeskCardView.verb(action)) 못했습니다 — \(AppModel.deskMessage(error))"
@@ -706,35 +804,36 @@ struct DeskDeleteForm: View {
  * 변경 후 정책: 기록을 한 카드에 글로만 모으고 '확인' 하나로 모두 닫는다. 되돌리기·대상 열기는 접힌 '자세히' 안에 둔다.
  *   실제 진행이 필요한 제안은 데몬이 '결정할 것' 카드로 올린다.
  * 변경 이유: 내용만 알리는 보고가 너무 많았다 (사용자 요청 2026-12-22). 웹과 같은 구성·문구.
- * 영향 범위: 보고함 확인할 보고 탭. */
+ * 영향 범위: 보고함 확인할 보고 탭.
+ * (변경, 2026-12-22) 확인 단추를 없애고 '지난 것'의 접힌 칸으로 옮겼다. 14일이 지나면 저절로 빠진다. */
 struct DeskNotesCard: View {
     @EnvironmentObject private var model: AppModel
     let records: [DeskRecord]
+    @State private var open = false
     @State private var expanded = false
-    @State private var busy = false
-    @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("이렇게 작업했습니다").font(.headline)
-                Text("\(records.count)건").font(.caption).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                if busy { ProgressView().controlSize(.small) }
-                Button("확인") { ack() }.controlSize(.small).disabled(busy)
-            }
-            ForEach(records) { r in
-                Text("· " + Self.text(r, product: r.product.map { model.item("products", $0)?.name ?? $0 }))
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
-            DisclosureGroup("자세히 · 되돌리기", isExpanded: $expanded) {
-                VStack(spacing: 0) {
-                    ForEach(records) { r in DeskRecordRow(record: r) }
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(records) { r in
+                    Text("· " + Self.text(r, product: r.product.map { model.item("products", $0)?.name ?? $0 }))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                DisclosureGroup("자세히 · 되돌리기", isExpanded: $expanded) {
+                    VStack(spacing: 0) {
+                        ForEach(records) { r in DeskRecordRow(record: r) }
+                    }
+                }
+                .font(.caption)
             }
-            .font(.caption)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            HStack(spacing: 8) {
+                Text("자동으로 처리한 기록").font(.headline)
+                Text("\(records.count)건 · 확인하지 않아도 됩니다").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(XUI.pad)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -753,17 +852,6 @@ struct DeskNotesCard: View {
         default: what = r.name ?? r.reason ?? name
         }
         return (product.map { $0 + " · " } ?? "") + XUI.recordKindLabel(r.kind) + " — " + what
-    }
-
-    private func ack() {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await model.deskAck(keys: records.map(\.key)) } catch {
-                self.error = "확인하지 못했습니다 — \(AppModel.deskMessage(error))"
-            }
-        }
     }
 }
 
@@ -817,9 +905,6 @@ struct DeskRecordRow: View {
             }
             .buttonStyle(.borderless)
             .help(expanded ? "접기" : "자세히")
-            Button("확인") { ack() }
-                .controlSize(.small)
-                .disabled(busy)
             if record.opId != nil {
                 Button("되돌리기") { confirmUndo = true }
                     .controlSize(.small)
@@ -836,7 +921,6 @@ struct DeskRecordRow: View {
          * 영향 범위: 보고함 기록 줄. 확인·되돌리기 동작은 기존 단추와 같다. */
         .contextMenu {
             Button(expanded ? "접기" : "자세히") { expanded.toggle() }
-            Button("확인 — 목록에서 닫기") { ack() }
             if record.opId != nil {
                 Divider()
                 Button("되돌리기…", role: .destructive) { confirmUndo = true }
@@ -885,17 +969,6 @@ struct DeskRecordRow: View {
 
     private func open() {
         if let t = model.deskTarget(change: record.target, product: record.product) { DeskNav.go(t) }
-    }
-
-    private func ack() {
-        busy = true
-        error = nil
-        Task {
-            defer { busy = false }
-            do { try await model.deskAck(keys: [record.key]) } catch {
-                self.error = "확인하지 못했습니다 — \(AppModel.deskMessage(error))"
-            }
-        }
     }
 
     private func undo() {
@@ -974,7 +1047,7 @@ struct DeskSummaryCard: View {
                 HStack(spacing: XUI.gap) {
                     number("결정할 것", model.deskDecideCount, .orange, "hand.raised", .decide)
                     number("처리 중", model.desk?.counts.working ?? 0, .blue, "gearshape.2", .working)
-                    number("확인할 보고", model.desk?.counts.reports ?? 0, .green, "tray.full", .reports)
+                    number("답할 보고", model.desk?.counts.reports ?? 0, .green, "tray.full", .reports)
                 }
                 if top.isEmpty {
                     XEmpty(model.desk?.analysis?.at == nil
@@ -1073,7 +1146,7 @@ struct DeskChatBar: View {
             }
             if busy != nil { ProgressView().controlSize(.mini) }
             if let c, actionable(c) {
-                Button("즉시 처리") { confirmProcess = true }
+                Button("승인") { confirmProcess = true }
                 Button("할 일로") { todo(c) }
                 Button("삭제") { deleting = true }
                     .foregroundStyle(.red)
@@ -1099,11 +1172,12 @@ struct DeskChatBar: View {
         .frame(height: 30)
         .background(Color.orange.opacity(0.08))
         .overlay(alignment: .bottom) { Divider() }
-        .confirmationDialog("즉시 처리할까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
-            Button("즉시 처리") { if let c { run(c, "process") } }
+        .confirmationDialog("승인할까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
+            Button("승인하고 끝까지 실행") { if let c { run(c, "process", ship: true) } }
+            Button("로컬까지만") { if let c { run(c, "process") } }
             Button("취소", role: .cancel) {}
         } message: {
-            Text(DeskCardView.processMessage(c?.product.map { model.item("products", $0)?.name ?? $0 }))
+            Text(DeskCardView.approveMessage(c?.product.map { model.item("products", $0)?.name ?? $0 }))
         }
     }
 
@@ -1136,7 +1210,7 @@ struct DeskChatBar: View {
         }
     }
 
-    private func run(_ c: DeskCard, _ action: String, reason: String? = nil, note: String? = nil,
+    private func run(_ c: DeskCard, _ action: String, reason: String? = nil, note: String? = nil, ship: Bool = false,
                      then: ((DeskActResult) -> Void)? = nil) {
         guard busy == nil else { return }
         busy = action
@@ -1144,7 +1218,7 @@ struct DeskChatBar: View {
         Task {
             defer { busy = nil }
             do {
-                let out = try await model.deskAct(c.id, action, reason: reason, note: note)
+                let out = try await model.deskAct(c.id, action, reason: reason, note: note, ship: ship)
                 then?(out)
             } catch {
                 self.error = "\(DeskCardView.verb(action)) 못했습니다 — \(AppModel.deskMessage(error))"

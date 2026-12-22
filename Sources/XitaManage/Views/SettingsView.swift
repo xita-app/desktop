@@ -428,6 +428,15 @@ public struct SettingsView: View {
                 saveSection(s.id, p.isEmpty ? "" : "\(p)/\(m)")
             }
             .opacity(on ? 1 : 0.5)
+            if let efforts = sections.efforts {
+                Picker("\(s.label) 생각 깊이", selection: Binding(get: { s.effort ?? "" }, set: { saveSectionEffort(s.id, $0) })) {
+                    Text("생각 깊이: 기본").tag("")
+                    ForEach(efforts, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .opacity(on ? 1 : 0.5)
+            }
             if canToggle {
                 Toggle(s.label, isOn: Binding(get: { s.enabled != false }, set: { setSectionOn(s.id, $0) }))
                     .labelsHidden()
@@ -558,6 +567,15 @@ public struct SettingsView: View {
             let bridge = XitaBridge()
             let r = await Task.detached { Result { try bridge.setSectionModel(id, value) } }.value
             if case let .failure(e) = r { connError = "섹션 모델을 저장하지 못했습니다 — \(e)" }
+            await reloadSections()
+        }
+    }
+
+    private func saveSectionEffort(_ id: String, _ effort: String) {
+        Task {
+            let bridge = XitaBridge()
+            let r = await Task.detached { Result { try bridge.setSectionEffort(id, effort) } }.value
+            if case let .failure(e) = r { connError = "생각 깊이를 저장하지 못했습니다 — \(e)" }
             await reloadSections()
         }
     }

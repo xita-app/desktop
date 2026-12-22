@@ -494,7 +494,12 @@ public struct SectionModels: Decodable, Sendable, Equatable {
         public var toggle: Bool?
         /// 이 섹션을 돌리나 (nil = 켬)
         public var enabled: Bool?
+        /// 생각 깊이. 비면 마지막에 쓴 값
+        public var effort: String?
     }
+
+    /// 섹션에 고를 수 있는 생각 깊이 (옛 데몬은 nil — 칸을 숨긴다)
+    public var efforts: [String]?
 
     public struct Aside: Decodable, Sendable, Equatable {
         public var installed: Bool?
@@ -859,6 +864,14 @@ public struct DeskOverview: Decodable, Sendable, Equatable {
     public var reports: [DeskItem]
     public var past: [DeskItem]
     public var analysis: Analysis?
+    /// 결정할 것에 아직 올리지 않은 제안 (매출 효과순)
+    public var backlog: [DeskItem]?
+    /// 자동으로 처리한 기록. 확인을 요구하지 않고 숫자에도 세지 않는다
+    public var log: [DeskItem]?
+    /// 나간 제안의 앞뒤 수치
+    public var outcomes: [DeskOutcome]?
+    /// 자동 조사가 꺼져 있다 (새 제안이 오지 않는다)
+    public var paused: Bool?
 
     public struct Counts: Decodable, Sendable, Equatable {
         public var decide: Int
@@ -906,7 +919,39 @@ public struct DeskOverview: Decodable, Sendable, Equatable {
     }
 
     /// 네 칸의 제안 카드 전부 (자동 정리 기록 제외)
-    public var allCards: [DeskCard] { (decide + working + reports + past).compactMap(\.card) }
+    public var allCards: [DeskCard] { (decide + (backlog ?? []) + working + reports + past).compactMap(\.card) }
+}
+
+/// 제안 성적표 한 줄: 나간 날 앞뒤 같은 기간의 수치. verdict: better · worse · same · unclear · measuring
+public struct DeskOutcome: Decodable, Sendable, Equatable, Identifiable {
+    public var change: String
+    public var product: String?
+    public var title: String?
+    public var kind: String?
+    public var shipped: String?
+    public var days: Int?
+    /// 견준 지표: visitors · acquisitions · orders · ad_usd
+    public var measure: String?
+    public var verdict: String?
+    public var before: Values?
+    public var after: Values?
+    public var id: String { change }
+
+    public struct Values: Decodable, Sendable, Equatable {
+        public var adUsd: Double?
+        public var orders: Double?
+        public var visitors: Double?
+        public var acquisitions: Double?
+
+        public subscript(_ measure: String?) -> Double {
+            switch measure {
+            case "visitors": return visitors ?? 0
+            case "orders": return orders ?? 0
+            case "ad_usd": return adUsd ?? 0
+            default: return acquisitions ?? 0
+            }
+        }
+    }
 }
 
 /// 보고함 한 줄: 제안 카드 또는 자동 정리 기록
@@ -952,6 +997,9 @@ public struct DeskCard: Decodable, Sendable, Equatable, Identifiable {
     public var title: String?
     public var why: String?
     public var action: String?
+    /// 기대 효과와 볼 지표 (성장 제안)
+    public var expected: String?
+    public var metric: String?
     public var status: String
     /// 논의·처리 세션 id
     public var session: String?
@@ -1262,6 +1310,11 @@ public extension XitaBridge {
         try call("PUT", "/v1/portfolio/models", body: ["section": section, "value": value])
     }
 
+    /// 섹션 생각 깊이. 빈 값은 마지막에 쓴 값
+    func setSectionEffort(_ section: String, _ effort: String) throws {
+        try call("PUT", "/v1/portfolio/models", body: ["section": section, "effort": effort])
+    }
+
     /// enabled(Bool) · model · effort 중 보낸 것만
     func setAside(_ changes: [String: Any]) throws {
         try call("PUT", "/v1/portfolio/models", body: ["aside": changes])
@@ -1439,8 +1492,10 @@ public extension XitaBridge {
      *   실패(`ok:false`)는 데몬 코드·문구를 그대로 던진다 (DESK_REASON·DESK_STATE 등).
      * 변경 이유: 보고함 동작 (소유자 2026-11-13).
      * 영향 범위: 데몬의 보고함 기록·세션·할 일. 세션을 여는 동작이 있어 기다림을 넉넉히(60초) 둔다. */
-    func deskAct(_ id: String, action: String, reason: String? = nil, note: String? = nil, until: String? = nil, message: String? = nil) throws -> DeskActResult {
+    ///   `ship` 은 process 때만: 스토어 문구 반영·프로덕션 배포까지 승인한다
+    func deskAct(_ id: String, action: String, reason: String? = nil, note: String? = nil, until: String? = nil, message: String? = nil, ship: Bool = false) throws -> DeskActResult {
         var body: [String: Any] = ["action": action]
+        if ship { body["ship"] = true }
         if let reason, !reason.isEmpty { body["reason"] = reason }
         if let note, !note.isEmpty { body["note"] = note }
         if let until, !until.isEmpty { body["until"] = until }

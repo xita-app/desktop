@@ -1477,10 +1477,10 @@ public extension AppModel {
 
     /// 제안 하나에 결정을 보낸다 (action: discuss·process·cancel·todo·later·delete·done·reopen). 끝나면 보고함을 다시 읽는다
     @discardableResult
-    func deskAct(_ id: String, _ action: String, reason: String? = nil, note: String? = nil, until: String? = nil, message: String? = nil) async throws -> DeskActResult {
+    func deskAct(_ id: String, _ action: String, reason: String? = nil, note: String? = nil, until: String? = nil, message: String? = nil, ship: Bool = false) async throws -> DeskActResult {
         let bridge = XitaBridge()
         let r = await Task.detached {
-            Result { try bridge.deskAct(id, action: action, reason: reason, note: note, until: until, message: message) }
+            Result { try bridge.deskAct(id, action: action, reason: reason, note: note, until: until, message: message, ship: ship) }
         }.value
         await reloadDesk()
         if case let .success(out) = r, action == "todo", out.change != nil {
@@ -1591,7 +1591,7 @@ public extension AppModel {
                 return
             }
             await watchAutopilotEnd()
-            notice = Notice(text: "할 일 정리를 마쳤습니다 — 옮긴 기록은 보고함 '확인할 보고'에서 되돌릴 수 있습니다", target: .advice)
+            notice = Notice(text: "할 일 정리를 마쳤습니다 — 옮긴 기록은 보고함 '지난 것'에서 되돌릴 수 있습니다", target: .advice)
         }
     }
 

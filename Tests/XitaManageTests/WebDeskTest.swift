@@ -67,7 +67,7 @@ final class WebDeskTest: DaemonCase {
             "advice": [
                 ["id": "a1", "product": "novel", "kind": "revenue", "impact": "high", "title": "배너 위치 바꾸기", "why": "eCPM 하락", "action": "배너를 하단으로"],
                 ["id": "a2", "product": "novel", "kind": "error", "impact": "medium", "title": "크래시 고치기", "why": "NPE 12건", "action": "널 검사"],
-                ["id": "a3", "product": NSNull(), "kind": "work", "impact": "low", "title": "포트폴리오 정리", "why": "오래된 할 일", "action": "정리"],
+                ["id": "a3", "product": NSNull(), "kind": "marketing", "impact": "low", "title": "포트폴리오 정리", "why": "오래된 할 일", "action": "정리"],
                 ["id": "a4", "product": "novel", "kind": "feature", "impact": "medium", "title": "오프라인 저장", "why": "리뷰 요청", "action": "초안 로컬 저장"],
             ],
             "errors": [String](),
@@ -103,15 +103,19 @@ final class WebDeskTest: DaemonCase {
         let hash = await str(web, "location.hash")
         XCTAssertEqual(hash, "#/desk", "#/advice → #/desk")
 
-        // 결정할 것: 제안 카드 4개, 탭 숫자 = 제안뿐(승인·검토 줄은 뺐다 — 플래너 인박스), 사이드바 배지 = 결정할 것 + 확인할 보고
+        // 결정할 것: 매출 효과순, 한 제품은 둘까지(나머지는 다음 제안). 탭 숫자 = 보이는 제안, 사이드바 배지 = 결정할 것 + 답할 보고(자동 기록 제외)
         let first = await str(web, """
             (() => { const ids = [...document.querySelectorAll('[data-desk-list="decide"] .desk-card')].map(c => c.dataset.card).join(',');
               const tab = (document.querySelector('[data-desk-tab="decide"]')?.textContent || '').match(/\\((\\d+)\\)/)?.[1] || '?';
               const badge = [...document.querySelectorAll('#nav .nav-item')].find(a => a.textContent.includes('보고함'))?.querySelector('.badge')?.textContent || '';
               const groups = document.querySelectorAll('.desk-group').length;
-              return [ids, tab === '4' ? 'tab ok' : 'tab ' + tab, badge === '5' ? 'badge ok' : 'badge ' + badge, groups === 0 ? 'no approvals' : 'groups ' + groups].join('|') })()
+              return [ids, tab === '3' ? 'tab ok' : 'tab ' + tab, badge === '3' ? 'badge ok' : 'badge ' + badge, groups === 0 ? 'no approvals' : 'groups ' + groups].join('|') })()
             """)
-        XCTAssertEqual(first, "a1,a2,a3,a4|tab ok|badge ok|no approvals")
+        XCTAssertEqual(first, "a1,a2,a3|tab ok|badge ok|no approvals")
+        let next = await str(web, "[...document.querySelectorAll('[data-fold=\"backlog\"] .desk-card')].map(c => c.dataset.card).join(',')")
+        XCTAssertEqual(next, "a4", "다음 제안에 접혀 있다")
+        let approve = await str(web, "[...document.querySelectorAll('[data-card=\"a1\"] .desk-tools button')].map(b => b.textContent).join(',')")
+        XCTAssertTrue(approve.contains("승인,로컬까지만"), approve)
 
         // 삭제: 이유 없이 보내면 거절(빨간 글), 이유·메모를 넣으면 지난 것으로
         _ = await js(web, "document.querySelector('[data-act=\"desk-delete\"][data-id=\"a1\"]').click()")
@@ -198,15 +202,15 @@ final class WebDeskTest: DaemonCase {
         d = await desk(web)
         XCTAssertTrue((d["working"]?.contains("a1") ?? false) || (d["reports"]?.contains("a1") ?? false), "즉시 처리하면 처리 중 또는 보고로: \(d)")
 
-        // 확인할 보고: 기록 하나 확인 → 모두 확인
-        _ = await js(web, "location.hash = '#/desk/reports'")
+        // 자동 정리 기록은 지난 것에 확인 단추 없이, 답할 보고에는 없다
+        _ = await js(web, "location.hash = '#/desk/past'")
         await wait(1200)
-        let recs = await js(web, "document.querySelectorAll('.desk-rec').length") as? Int ?? -1
-        XCTAssertEqual(recs, 2, "자동 정리 기록 2개")
-        _ = await js(web, "document.querySelector('.desk-rec [data-act=\"desk-ack\"]').click()")
-        await wait()
-        let afterAck = await js(web, "document.querySelectorAll('.desk-rec').length") as? Int ?? -1
-        XCTAssertEqual(afterAck, 1, "확인한 기록은 닫힌다")
+        let recs = await str(web, "[document.querySelectorAll('.desk-rec').length, document.querySelectorAll('[data-act^=\"desk-ack\"]').length].join('|')")
+        XCTAssertEqual(recs, "2|0", "기록 2개, 확인 단추 없음")
+        _ = await js(web, "location.hash = '#/desk/reports'")
+        await wait(1000)
+        let inReports = await js(web, "document.querySelectorAll('.desk-rec').length") as? Int ?? -1
+        XCTAssertEqual(inReports, 0, "답할 보고에 자동 기록이 없다")
         // 처리 보고가 아직 안 왔으면 조금 더 기다린다 (모델 없음 → 곧 실패 보고)
         for _ in 0..<10 where !((await desk(web))["reports"]?.contains("a1") ?? false) { await wait(500) }
         _ = await js(web, "location.hash = '#/desk/decide'")
@@ -218,7 +222,7 @@ final class WebDeskTest: DaemonCase {
         _ = await js(web, "document.querySelector('[data-act=\"desk-ack-all\"]').click()")
         await wait()
         d = await desk(web)
-        XCTAssertEqual(d["reports"] ?? ["?"], [], "모두 확인하면 확인할 보고가 빈다")
+        XCTAssertEqual(d["reports"] ?? ["?"], [], "모두 닫으면 답할 보고가 빈다")
 
         // 현황 요약 카드 · 제품 개요 칸
         _ = await js(web, "location.hash = '#/home'")
