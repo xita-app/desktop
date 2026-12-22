@@ -135,14 +135,28 @@ public struct Daemon: Sendable {
         public let held: Bool?
     }
 
-    /// 응답 중일 때 보낸 말을 데몬 대기열에 넣는다(202). 보내는 사이 턴이 끝나 이 요청이 바로 스트림으로 돌아오면 JSON 이 아니라
-    /// `Failure.decode` 로 실패한다 — 부르는 쪽이 글을 칸에 되돌린다
-    public func enqueueTurn(
-        session: String, input: String, images: [ImagePart] = [], origin: String? = nil
-    ) async throws -> QueueState {
-        try await send(
-            request("/v1/sessions/\(session)/turn", method: "POST", body: TurnBody(input: input, images: images, origin: origin)),
-            as: QueueState.self)
+    /* 대기열에 넣기 (변경, 2026-12-22)
+     * 변경 전 정책: 보내는 사이 앞 턴이 끝나 요청이 바로 돌면(200 스트림) 턴이 끝날 때까지 기다린 뒤 해석 실패로 보고 글을 칸에 되돌렸다.
+     *   이미 돈 말이라 다시 보내면 두 번 돌았고, 화면 id 를 실어 보내 지켜보기에서도 걸러져 보이지 않았다.
+     * 변경 후 정책: 응답 머리만 보고 정한다 — 202 면 대기열 상태를, 200 이면 `queued: false`(바로 돌았다)를 돌려주고 스트림은 놓는다.
+     *   화면 id 를 싣지 않아 그 턴은 지켜보기로 그려진다. 턴은 데몬이 계속 돌린다.
+     * 변경 이유: 대기열에 넣어 보낸 말이 화면에 안 보임 (사용자 2026-12-22).
+     * 영향 범위: 응답 중에 보낸 말. 거절(409 등)은 전처럼 `Failure.http`. */
+    public func enqueueTurn(session: String, input: String, images: [ImagePart] = []) async throws -> QueueState {
+        let req = try request("/v1/sessions/\(session)/turn", method: "POST", body: TurnBody(input: input, images: images, origin: nil))
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 200 {
+            bytes.task.cancel()
+            return QueueState(queued: false, position: nil, queue: nil, held: nil)
+        }
+        var data = Data()
+        for try await b in bytes { data.append(b) }
+        guard code == 202 else {
+            let msg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? String(decoding: data, as: UTF8.self)
+            throw Failure.http(code, msg)
+        }
+        do { return try JSONDecoder().decode(QueueState.self, from: data) } catch { throw Failure.decode("\(req.url?.path ?? ""): \(error)") }
     }
 
     /// 대기열 조작 — continue (멈춤 풀기) · clear (모두 비우기) · remove (하나 빼기, `id`)

@@ -156,6 +156,42 @@ final class ChatReconnectTests: XCTestCase {
         m.sessionID = nil
     }
 
+    /// 대기열의 다음 턴이 내 턴 정리보다 먼저 시작해도 내 말과 답이 순서대로 보인다 (사용자 2026-12-22)
+    func testQueuedTurnThatStartsBeforeMyTurnClosesIsShown() async {
+        let m = session()
+        let me = m.origin
+        var mine: FakeXitad?
+        FakeXitad.onEvents = { p, _ in p.open() }
+        FakeXitad.onTurn = { p in
+            if mine == nil { mine = p; p.open(); p.push(Self.sse("text", ["text": "첫 답"])); return }
+            p.reply(202, FakeXitad.json(["ok": true, "queued": true, "id": 1, "position": 1, "held": false]))
+        }
+        m.sessionID = "s"
+        m.send("첫째")
+        await until("첫 턴 시작") { mine != nil && m.busy && FakeXitad.lastEvents != nil }
+        m.enqueue("둘째")
+        FakeXitad.lastEvents?.push(Self.sse("queue", ["queue": [["id": 1, "input": "둘째", "images": 0]], "held": false]))
+        await until("대기열 카드") { m.queued.map(\.input) == ["둘째"] }
+        // 데몬은 앞 턴이 끝나자마자 다음 말을 돌린다 — 내 스트림은 아직 닫히지 않았다
+        FakeXitad.lastEvents?.push(Self.sse("queue", ["queue": [Any](), "held": false]))
+        FakeXitad.lastEvents?.push(Self.sse("watch/turn", ["input": "둘째"]))
+        FakeXitad.lastEvents?.push(Self.sse("text", ["text": "둘째 답"]))
+        await until("카드가 빠짐") { m.queued.isEmpty }
+        mine?.push(Self.sse("summary", Self.summary(me)))
+        mine?.finish()
+        await until("둘째 말과 답") { m.items.map(\.text) == ["첫째", "첫 답", "둘째", "둘째 답"] }
+        XCTAssertTrue(m.busy && m.watching, "다음 턴이 도는 중")
+        m.sessionID = nil
+    }
+
+    /// 대기열에 넣는 순간 앞 턴이 끝나 바로 돌면, 실패로 보고 입력창에 되돌리지 않는다 (다시 보내면 두 번 돈다)
+    func testEnqueueThatRunsAtOnceIsNotPutBackInTheInput() async throws {
+        FakeXitad.onTurn = { p in p.open(); p.push(Self.sse("text", ["text": "도는 중"])) }
+        let d = Daemon(base: URL(string: "http://fake.xitad")!, token: "t")
+        let r = try await d.enqueueTurn(session: "s", input: "둘째")
+        XCTAssertEqual(r.queued, false, "턴이 끝나기를 기다리지 않고 '바로 돌았다'로 돌려준다")
+    }
+
     /* 멈춘 대기열 (2026-12-21) — 취소·오류로 끝나면 데몬이 대기열을 멈추고 알린다. '계속'은 데몬에 맡긴다 */
     func testHeldQueueShowsNoticeAndContinueGoesToTheDaemon() async {
         let m = session()

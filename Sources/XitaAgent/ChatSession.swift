@@ -70,6 +70,13 @@ public final class ChatSession: ObservableObject {
     private var adoptOwn = false
     private var watchedOwn = false
     private var joinPending = false
+    /* 앞 턴 정리 중에 온 다음 턴 (새, 2026-12-22 — xita 웹 nextTurn 과 같다)
+     * 변경 전 정책: 내 턴이 아직 정리 중(busy)일 때 온 다음 턴 시작은 버렸다. 대기열은 데몬이 앞 턴이 끝나자마자 다음 말을 돌리므로
+     *   카드는 지워졌는데 내 말과 답은 그려지지 않았다.
+     * 변경 후 정책: 그 턴의 이벤트를 모아 두었다가 내 턴 정리가 끝나면 순서대로 그린다(playNext).
+     * 변경 이유: 대기열에 넣어 보낸 말이 화면에 안 보임 (사용자 2026-12-22).
+     * 영향 범위: 내 턴 바로 뒤에 이어지는 다른 턴(대기열·다른 화면)의 표시. */
+    private var nextTurn: [SSE.Event]?
     @Published public private(set) var resyncing = false
     /// 마지막(또는 지금) 턴의 메트릭
     @Published public var turn: TurnMetrics?
@@ -348,7 +355,7 @@ public final class ChatSession: ObservableObject {
         let text = input
         Task {
             do {
-                _ = try await d.enqueueTurn(session: sid, input: text, images: images, origin: origin)
+                _ = try await d.enqueueTurn(session: sid, input: text, images: images)
             } catch {
                 // 넣지 못했다 — 글과 그림을 칸에 되돌려 잃지 않게. 409 는 데몬이 아는 도는 턴이 없는데 세션이 잠긴 때(멈춘 워커)
                 draft = [text == "(image)" ? "" : text, draft ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -459,7 +466,9 @@ public final class ChatSession: ObservableObject {
         beginTurnClock()
         turn = TurnMetrics()
         turnTask = Task {
-            switch await stream(session: session, input: input, images: images) {
+            let end = await stream(session: session, input: input, images: images)
+            playNext()
+            switch end {
             case .done: break
             // 턴 중에 세션이 넘어갔으면(handoff) 지금 세션에서 이어 받는다
             case .lost: await adopt(sessionID ?? session)
@@ -721,7 +730,7 @@ public final class ChatSession: ObservableObject {
 
     /// 409 로 거절된 내 말을 데몬 대기열에 넣는다 — 못 넣으면(데몬이 아는 도는 턴이 없다) 입력창에 되돌린다
     private func requeue(_ sid: String, input: String, images: [ImagePart]) async {
-        if let d = daemon(), (try? await d.enqueueTurn(session: sid, input: input, images: images, origin: origin)) != nil { return }
+        if let d = daemon(), (try? await d.enqueueTurn(session: sid, input: input, images: images)) != nil { return }
         draft = [input == "(image)" ? "" : input, draft ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
         attachments.append(contentsOf: images)
         items.append(ChatItem(.notice, "다른 화면에서 응답 중이라 보낸 말은 입력창에 되돌렸습니다 · 멈춤 뒤 다시 보내 주세요"))
@@ -1173,6 +1182,7 @@ public final class ChatSession: ObservableObject {
         adoptOwn = false
         watchedOwn = false
         joinPending = false
+        nextTurn = nil // 새로 붙으면 도는 턴의 머리를 다시 받는다
         resyncing = false
         if watching {
             watching = false
@@ -1277,7 +1287,8 @@ public final class ChatSession: ObservableObject {
                 // join 이 응답 중 표시를 먼저 켰다 — 붙은 턴의 사용자 말·시계만 그린다
                 joinPending = false
             } else {
-                guard !watching, !busy else { return }
+                guard !watching else { return }
+                if busy { nextTurn = [e]; return }
                 watching = true
                 watchedOwn = (v["origin"] as? String) == origin
                 busy = true
@@ -1303,7 +1314,7 @@ public final class ChatSession: ObservableObject {
         default:
             break
         }
-        guard watching else { return }
+        guard watching else { nextTurn?.append(e); return }
         if e.name == "steered", let t = v["text"] as? String, !steering.contains(t) {
             items.append(ChatItem(.user, t))
             beginTurnClock()
@@ -1311,6 +1322,13 @@ public final class ChatSession: ObservableObject {
         handle(e)
         guard e.name == "summary" || e.name == "error" else { return }
         endWatched()
+    }
+
+    /// 앞 턴을 정리하는 동안 모아 둔 다음 턴을 그린다 (nextTurn 주석)
+    private func playNext() {
+        let held = nextTurn ?? []
+        nextTurn = nil
+        for e in held { observe(e) }
     }
 
     /// 지켜보던(또는 이어 받은) 턴이 끝났다: 응답 중 표시를 풀고 /view 로 대화를 다시 맞춘 뒤 대기열·제안을 이어간다
@@ -1323,8 +1341,9 @@ public final class ChatSession: ObservableObject {
         approvals = []
         questions = []
         Task {
+            // 읽는 사이 대기열의 다음 턴이 시작했으면 대화는 그대로 둔다 — 실시간으로 그리는 줄을 지우지 않게 (끝나면 다시 맞춘다)
             if let sid = sessionID,
-               let view = await run({ try await $0.get("/v1/sessions/\(sid)/view", as: SessionView.self) }) {
+               let view = await run({ try await $0.get("/v1/sessions/\(sid)/view", as: SessionView.self) }), !busy {
                 apply(view, transcript: true)
                 resyncing = false
             }
