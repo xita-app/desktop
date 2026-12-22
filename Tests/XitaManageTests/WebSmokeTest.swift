@@ -105,7 +105,8 @@ final class WebSmokeTest: DaemonCase {
                 """) as? String ?? ""
             XCTAssertEqual(opened, "flex|openai/gpt-5.6-sol|true", "직접 입력칸과 예시")
             _ = await js(web, """
-                (() => { document.querySelector('input[name="aside_model_custom"]').value = 'openrouter/anthropic/claude-sonnet-5';
+                (() => { window.__asideBefore = document.querySelector('select[name="aside_model"]');
+                  document.querySelector('input[name="aside_model_custom"]').value = 'openrouter/anthropic/claude-sonnet-5';
                   document.querySelector('form[data-act="save-sections"]').requestSubmit() })()
                 """)
             var saved = ""
@@ -114,9 +115,11 @@ final class WebSmokeTest: DaemonCase {
                 saved = (try? XitaBridge().sectionModels().aside?.model) ?? ""
             }
             XCTAssertEqual(saved, "openrouter/anthropic/claude-sonnet-5", "직접 입력한 값이 저장된다")
-            // 저장 뒤 웹이 다시 그리기를 마칠 때까지 (안 기다리면 다음 화면을 덮는다)
-            for _ in 0..<30 {
-                let done = await js(web, "document.querySelector('#toasts')?.innerText.includes('섹션별 모델을 저장했습니다') && !!document.querySelector('select[name=\"aside_model\"]')") as? Bool ?? false
+            /* 저장 뒤 웹이 다시 그리기를 마칠 때까지 (안 기다리면 다음 화면을 덮는다).
+             * 판정은 '옛 select 노드가 새 노드로 바뀌었다' (변경, 2026-12-21): 화면을 읽는 동안에는 먼저 보던 화면이 그대로 남아 있어
+             * select 의 존재 여부로는 다시 그리기 전을 마친 뒤로 착각했다 — 그래서 옛 값('__custom__')을 읽었다. */
+            for _ in 0..<60 {
+                let done = await js(web, "document.querySelector('#toasts')?.innerText.includes('섹션별 모델을 저장했습니다') && document.querySelector('select[name=\"aside_model\"]') !== window.__asideBefore") as? Bool ?? false
                 if done { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
