@@ -14,6 +14,19 @@ public struct PortfolioDoc: Decodable, Sendable, Equatable, Identifiable {
     public var body: String?
 }
 
+/// 기획에 골라 쓰는 가이드·에셋 한 항목 (`/v1/portfolio/guides`·`/v1/portfolio/assets`). 가이드는 `chars`, 에셋은 `mime`·`image`·`size` 가 있다
+public struct LibraryEntry: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var kind: String
+    public var updatedAt: String?
+    public var chars: Int?
+    public var mime: String?
+    public var image: Bool?
+    public var size: Int?
+    public var file: String?
+}
+
 public struct PortfolioOverview: Decodable, Sendable, Equatable {
     public var collectedAt: String?
     public var refreshing: Bool?
@@ -1306,11 +1319,18 @@ public extension XitaBridge {
 
     /// 아이디어로 기획 위저드를 시작한다 (xitad `/v1/plans`). 기획 id.
     /// provider·model·effort 는 시작 때 고른 값(비면 데몬의 자동 선택). 기획 내내 이 선택을 쓴다.
-    func startPlan(idea: String, provider: String = "", model: String = "", effort: String = "") throws -> String {
+    /// guides·assets 는 기획 내내 따를 가이드·참고 에셋의 id, workdir 는 확정 때 제품의 저장소 폴더로 등록할 작업 폴더(비면 없음).
+    func startPlan(
+        idea: String, provider: String = "", model: String = "", effort: String = "",
+        guides: [String] = [], assets: [String] = [], workdir: String = ""
+    ) throws -> String {
         var body: [String: Any] = ["idea": idea]
         if !provider.isEmpty { body["provider"] = provider }
         if !model.isEmpty { body["model"] = model }
         if !effort.isEmpty { body["effort"] = effort }
+        if !guides.isEmpty { body["guides"] = guides }
+        if !assets.isEmpty { body["assets"] = assets }
+        if !workdir.isEmpty { body["workdir"] = workdir }
         let out = try call("POST", "/v1/plans", body: body, timeout: 180)
         guard let id = (out["plan"] as? [String: Any])?["id"] as? String else {
             throw XitaBridgeError.daemon(out["message"] as? String ?? "기획을 시작하지 못했습니다")
@@ -1340,6 +1360,69 @@ public extension XitaBridge {
 
     func portfolioDoc(_ id: String) throws -> PortfolioDoc {
         try fetch(PortfolioDoc.self, "GET", "/v1/portfolio/docs/\(Self.escapePath(id))", key: "doc")
+    }
+
+    // ---- 가이드·에셋 보관소 (`/v1/portfolio/guides`·`/v1/portfolio/assets`) -------------------
+
+    /* 기획에 골라 쓰는 가이드·에셋 (새, 2026-12-21)
+     * 변경 전 정책: 문서 화면은 읽기만 했고 기획 시작·진행에는 가이드·에셋·작업 폴더를 보낼 길이 없었다.
+     * 변경 후 정책: 가이드 올리기·에셋 올리기·목록·삭제를 데몬에 넘기고, 기획 중 설정(`/v1/plans/{id}/setup`)으로
+     *   가이드·에셋·작업 폴더를 바꾼다. 가이드는 기획의 모든 단계 AI 호출에, 에셋 그림도 매 단계에 실려 간다.
+     * 변경 이유: 올려 둔 가이드를 기획마다 다시 첨부하지 않게 (소유자 2026-12-21).
+     * 영향 범위: 새 메서드와 `startPlan` 의 인자(기본값이라 기존 호출은 그대로). 응답은 데몬 그대로. */
+    func portfolioGuides() throws -> [LibraryEntry] {
+        try fetch([LibraryEntry].self, "GET", "/v1/portfolio/guides", key: "guides")
+    }
+
+    func portfolioAssets() throws -> [LibraryEntry] {
+        try fetch([LibraryEntry].self, "GET", "/v1/portfolio/assets", key: "assets")
+    }
+
+    /// 가이드 올리기 — 이름과 본문(마크다운)
+    func uploadGuide(name: String, body: String) throws -> LibraryEntry {
+        try fetch(LibraryEntry.self, "POST", "/v1/portfolio/guides", key: "guide", body: ["name": name, "body": body])
+    }
+
+    /// 에셋 올리기 — 파일 이름과 `data:<종류>;base64,…`
+    func uploadAsset(name: String, dataURL: String) throws -> LibraryEntry {
+        try fetch(LibraryEntry.self, "POST", "/v1/portfolio/assets", key: "asset", body: ["name": name, "data_url": dataURL], timeout: 60)
+    }
+
+    /// 에셋 삭제 — 문서와 파일을 함께 지운다
+    func deleteAsset(_ id: String) throws {
+        _ = try call("POST", "/v1/portfolio/assets/\(Self.escapePath(id))/delete")
+    }
+
+    /// 에셋 원본 (그림 미리보기). 웹의 `<img>` 와 달리 토큰 헤더를 직접 붙여 받는다
+    func assetData(_ id: String) throws -> Data {
+        guard var comps = URLComponents(url: Self.base.appendingPathComponent(""), resolvingAgainstBaseURL: true) else {
+            throw XitaBridgeError.invalidResponse
+        }
+        comps.percentEncodedPath = "/v1/portfolio/assets/\(Self.escapePath(id))/file"
+        guard let url = comps.url else { throw XitaBridgeError.invalidResponse }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        if let token = Self.token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: (Data?, URLResponse?, Error?)
+        URLSession.shared.dataTask(with: req) { d, r, e in
+            result = (d, r, e)
+            done.signal()
+        }.resume()
+        done.wait()
+        if let e = result.2 { throw XitaBridgeError.daemon(e.localizedDescription) }
+        let code = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw XitaBridgeError.daemon("HTTP \(code)") }
+        return result.0 ?? Data()
+    }
+
+    /// 작성 중인 기획의 가이드·에셋·작업 폴더를 바꾼다 — 빈 배열·빈 글은 보내지 않는다(그 항목은 그대로). 다음 AI 턴부터 적용된다
+    func planSetup(_ id: String, guides: [String] = [], assets: [String] = [], workdir: String = "") throws {
+        var body: [String: Any] = [:]
+        if !guides.isEmpty { body["guides"] = guides }
+        if !assets.isEmpty { body["assets"] = assets }
+        if !workdir.isEmpty { body["workdir"] = workdir }
+        guard !body.isEmpty else { return }
+        _ = try call("POST", "/v1/plans/\(Self.escapePath(id))/setup", body: body)
     }
 
     // ---- 보고함 (`/v1/desk`) -------------------------------------------------------

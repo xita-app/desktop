@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import XitaCoreBridge
 
 /* 기획 위저드 (새, 2026-11-13)
@@ -21,6 +22,17 @@ struct PlanningListView: View {
     @State private var providers = ProviderList()
     @State private var modelSel = ""
     @State private var effort = ""
+    /* 가이드·에셋·작업 폴더 (새, 2026-12-21)
+     * 변경 전 정책: 새 기획은 아이디어·모델·추론으로만 시작했다 — 가이드를 쓰려면 매번 첨부해야 했고 작업 폴더를 정하는 칸이 없었다.
+     * 변경 후 정책: 문서 화면에서 올려 둔 가이드·에셋을 메뉴에서 고르고 작업 폴더를 적는다(직접 쓰기 또는 폴더 고르기).
+     *   가이드는 그 기획의 모든 단계 AI 호출에, 에셋 그림도 매 단계에 실려 간다. 확정하면 작업 폴더가 제품의 저장소 폴더로 등록된다.
+     * 변경 이유: 반복되는 지침을 매번 첨부하지 않게 (소유자 2026-12-21).
+     * 영향 범위: 새 기획 카드와 `start()`. 데몬 API 는 웹과 같다. */
+    @State private var guides: [LibraryEntry] = []
+    @State private var assets: [LibraryEntry] = []
+    @State private var pickedGuides: Set<String> = []
+    @State private var pickedAssets: Set<String> = []
+    @State private var workdir = ""
 
     static let efforts = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
 
@@ -62,6 +74,28 @@ struct PlanningListView: View {
                             }
                             .labelsHidden()
                             .fixedSize()
+                        }
+                        GridRow {
+                            Text("가이드").foregroundStyle(.secondary)
+                            libraryMenu(items: guides, picked: $pickedGuides)
+                        }
+                        GridRow {
+                            Text("에셋").foregroundStyle(.secondary)
+                            libraryMenu(items: assets, picked: $pickedAssets)
+                        }
+                        GridRow(alignment: .firstTextBaseline) {
+                            Text("작업 폴더").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    TextField("~/workspace/my-app (선택)", text: $workdir)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(minWidth: 260)
+                                        .onSubmit { start() }
+                                    Button("고르기…") { pickFolder() }.controlSize(.small)
+                                }
+                                Text("확정하면 이 폴더를 만들고(없을 때) 제품의 저장소 폴더로 등록합니다. 비워 두면 제품만 만듭니다.")
+                                    .font(.caption).foregroundStyle(.tertiary)
+                            }
                         }
                     }
                     HStack {
@@ -113,7 +147,48 @@ struct PlanningListView: View {
                 .xCardSurface()
             }
         }
-        .task { await load(); await loadProviders() }
+        .task { await load(); await loadProviders(); await loadLibrary() }
+    }
+
+    /* 보관소에서 여러 개 고르는 메뉴 (2026-12-21) — 누른 것에 체크, 제목에 고른 개수. 올린 것이 없으면 안내 문구만 보인다 */
+    private func libraryMenu(items: [LibraryEntry], picked: Binding<Set<String>>) -> some View {
+        Menu {
+            if items.isEmpty {
+                Text("올린 것이 없습니다 — 문서 화면에서 올려 주세요")
+            }
+            ForEach(items) { item in
+                let on = picked.wrappedValue.contains(item.id)
+                Button {
+                    if on { picked.wrappedValue.remove(item.id) } else { picked.wrappedValue.insert(item.id) }
+                } label: {
+                    if on { Label(item.name, systemImage: "checkmark") } else { Text(item.name) }
+                }
+            }
+        } label: {
+            Text(picked.wrappedValue.isEmpty ? "없음" : "\(picked.wrappedValue.count)개").lineLimit(1)
+        }
+        .fixedSize()
+        .help("기획 내내 함께 쓸 것 — 문서 화면에서 올려 둔 목록")
+        .disabled(items.isEmpty)
+    }
+
+    /// 작업 폴더 고르기 — 폴더만 고를 수 있는 열기 창
+    private func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "고르기"
+        if panel.runModal() == .OK, let url = panel.url { workdir = url.path }
+    }
+
+    private func loadLibrary() async {
+        let bridge = XitaBridge()
+        let r = await Task.detached { Result { (try bridge.portfolioGuides(), try bridge.portfolioAssets()) } }.value
+        if case let .success(lists) = r {
+            guides = lists.0
+            assets = lists.1
+        }
     }
 
     private func load() async {
@@ -134,13 +209,19 @@ struct PlanningListView: View {
         let prov = parts.first ?? ""
         let mod = parts.count > 1 ? parts[1] : ""
         let eff = effort
+        let g = pickedGuides.sorted()
+        let a = pickedAssets.sorted()
+        let dir = workdir.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             defer { starting = false }
             do {
                 let id = try await Task.detached { () throws -> String in
-                    try XitaBridge().startPlan(idea: text, provider: prov, model: mod, effort: eff)
+                    try XitaBridge().startPlan(idea: text, provider: prov, model: mod, effort: eff, guides: g, assets: a, workdir: dir)
                 }.value
                 idea = ""
+                workdir = ""
+                pickedGuides = []
+                pickedAssets = []
                 selection = .plan(id)
             } catch { model.lastError = "기획을 시작하지 못했습니다 — \(error.localizedDescription)" }
         }
@@ -178,6 +259,17 @@ struct PlanningDetailView: View {
     @State private var confirmPortfolio = ""
     @State private var newPortfolioName = ""
     @State private var showingNewPortfolio = false
+    /* 작업 폴더·가이드·에셋 (새, 2026-12-21)
+     * 변경 전 정책: 기획 상세에는 작업 폴더를 정하거나 고른 가이드를 볼 자리가 없었다.
+     * 변경 후 정책: 작성 중에는 제목 오른쪽 동작 줄에 작업 폴더 칸이 있다 — Enter 로 저장하고(`/setup`) 확정에도 그 값이 들어간다.
+     *   고른 가이드·에셋 이름을 제목 아래 보인다. 확정 뒤 작업 폴더가 있으면 '채팅 시작'으로 그 폴더의 제품 채팅을 바로 연다.
+     * 변경 이유: 확정한 뒤 그 작업 폴더에서 바로 채팅을 시작하게 (소유자 2026-12-21).
+     * 영향 범위: 기획 상세 화면의 동작 줄·확정 요청 본문만. */
+    @State private var workdir = ""
+    /// 칸에 쓴 값이 아직 저장 전이다 — 다시 읽을 때 덮어쓰지 않는다
+    @State private var workdirDirty = false
+    @State private var libGuides: [LibraryEntry] = []
+    @State private var libAssets: [LibraryEntry] = []
 
     /* 기존 포트폴리오 그룹 이름 (보관됨 제외) */
     private var portfolioNames: [String] {
@@ -196,6 +288,18 @@ struct PlanningDetailView: View {
     private var stageIndex: Int { plan["stage"] as? Int ?? 0 }
     private var problems: [String] { v?["problems"] as? [String] ?? [] }
     private var gaps: [String] { v?["gaps"] as? [String] ?? [] }
+
+    private var workdirSaved: String { plan["workdir"] as? String ?? "" }
+
+    /// 고른 가이드·에셋 이름 — "가이드: … · 에셋: …". 고른 것이 없으면 빈 문자열
+    private var libraryLine: String {
+        let names = { (ids: [String], items: [LibraryEntry]) in
+            ids.map { id in items.first { $0.id == id }?.name ?? id }
+        }
+        let g = names(plan["guides"] as? [String] ?? [], libGuides)
+        let a = names(plan["assets"] as? [String] ?? [], libAssets)
+        return [g.isEmpty ? "" : "가이드: \(g.joined(separator: ", "))", a.isEmpty ? "" : "에셋: \(a.joined(separator: ", "))"].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     /* 현재 진행 모델 (새, 2026-11-27) — 고른 모델이 있으면 그것, 없으면 마지막 답의 실제 모델. 웹과 같은 규칙. */
     private var curModel: String {
@@ -229,6 +333,11 @@ struct PlanningDetailView: View {
             if let product = plan["product"] as? String, !product.isEmpty {
                 Button("만든 제품 보기") { selection = .product(product) }
                     .buttonStyle(.link)
+                // 작업 폴더가 등록된 제품은 그 폴더의 채팅으로 곧장 간다 (사이드바 활동 세션과 같은 진입)
+                if !workdirSaved.isEmpty {
+                    Button("채팅 시작") { openChat(product) }
+                        .buttonStyle(.link)
+                }
             }
             if drafting {
                 /* 진행 중 모델·추론 표시 + 변경 (새, 2026-11-27) — 다음 답부터 적용. 웹과 동일. */
@@ -269,12 +378,27 @@ struct PlanningDetailView: View {
                     Button("새 그룹…") { newPortfolioName = ""; showingNewPortfolio = true }
                 } label: { Text(confirmPortfolio.isEmpty ? "그룹: 기타" : "그룹: \(confirmPortfolio)") }
                 .fixedSize()
+                /* 작업 폴더 칸 (2026-12-21) — Enter 로 저장하고(`/setup`), 빈 값이면 없음. 확정에도 이 값이 들어간다 */
+                TextField("작업 폴더: ~/workspace/my-app", text: $workdir)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout)
+                    .frame(width: 260)
+                    .onSubmit(saveWorkdir)
+                    .onChange(of: workdir) { _, _ in workdirDirty = workdir != workdirSaved }
+                    .help("확정하면 이 폴더를 만들고(없을 때) 제품의 저장소 폴더로 등록합니다")
                 Button("중단", role: .destructive) { asking = .abandon }
                     .controlSize(.small)
             } else {
                 Text("모델 \(curModel)").font(.callout).foregroundStyle(.secondary)
+                if !workdirSaved.isEmpty {
+                    Text(workdirSaved).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 280)
+                        .help(workdirSaved)
+                }
             }
         }) {
+            if !libraryLine.isEmpty {
+                Text(libraryLine).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
             if v == nil {
                 if let loadError {
                     HStack {
@@ -301,9 +425,19 @@ struct PlanningDetailView: View {
         .task(id: id) {
             v = nil
             loadError = nil
+            workdirDirty = false
             await load()
+            // 고른 가이드·에셋이 있을 때만 이름을 읽는다
+            let hasPicks = !(plan["guides"] as? [String] ?? []).isEmpty || !(plan["assets"] as? [String] ?? []).isEmpty
             if case let .success(p) = await Task.detached(operation: { Result { try XitaBridge().providers() } }).value {
                 providers = p
+            }
+            if hasPicks {
+                let r = await Task.detached { Result { (try XitaBridge().portfolioGuides(), try XitaBridge().portfolioAssets()) } }.value
+                if case let .success(lists) = r {
+                    libGuides = lists.0
+                    libAssets = lists.1
+                }
             }
         }
         .confirmationDialog(
@@ -312,7 +446,8 @@ struct PlanningDetailView: View {
             presenting: asking
         ) { a in
             Button(a == .confirm ? "확정" : "중단", role: a == .abandon ? .destructive : nil) {
-                call(a.rawValue, a == .confirm ? ["portfolio": confirmPortfolio] : [:]) {
+                // 확정할 때 칸에 남아 있는 작업 폴더도 함께 보낸다 (저장하지 않고 바로 확정해도 빠지지 않게)
+                call(a.rawValue, a == .confirm ? ["portfolio": confirmPortfolio, "workdir": workdir] : [:]) {
                     // 확정하면 새 제품이 생긴다 — 사이드바·현황·목록(pull)이 바로 보이게 다시 읽는다
                     if a == .confirm {
                         model.loadPortfolio()
@@ -461,6 +596,32 @@ struct PlanningDetailView: View {
     private func setModel(prov: String, mod: String) {
         changeModel(prov: prov, mod: mod, eff: curEffort)
     }
+
+    /// 작업 폴더 저장 (2026-12-21) — `/setup` 으로 보내고 다시 읽는다. 실패하면 알리고 전 값으로 되돌린다
+    private func saveWorkdir() {
+        let target = id
+        let value = workdir.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let r = await Task.detached { Result { try XitaBridge().planSetup(target, workdir: value) } }.value
+            switch r {
+            case .success:
+                workdirDirty = false
+                await load()
+            case .failure(let e):
+                model.lastError = "작업 폴더를 저장하지 못했습니다 — \(e.localizedDescription)"
+                workdir = workdirSaved
+                workdirDirty = false
+            }
+        }
+    }
+
+    /// 제품 채팅을 작업 폴더에서 연다 — 사이드바 활동 세션 클릭과 같은 진입
+    private func openChat(_ product: String) {
+        let root = workdirSaved.isEmpty ? nil : (workdirSaved as NSString).expandingTildeInPath
+        _ = WorkspaceStore.shared.chat(product: product, root: root)
+        WorkspaceStore.shared.modes[product] = .chat
+        selection = .product(product)
+    }
     private func setEffort(_ eff: String) {
         changeModel(prov: plan["provider"] as? String ?? "", mod: plan["model"] as? String ?? "", eff: eff)
     }
@@ -480,6 +641,10 @@ struct PlanningDetailView: View {
         case .success(let x):
             v = x
             loadError = nil
+            // 칸에 쓴 값이 저장 전이면 덮어쓰지 않는다
+            if !workdirDirty {
+                workdir = (x["plan"] as? [String: Any])?["workdir"] as? String ?? ""
+            }
         case .failure(let e):
             // 처음 읽기에 실패하면 화면에 까닭과 다시 읽기를, 이미 보이는 중이면 오류 알림만
             if v == nil {
