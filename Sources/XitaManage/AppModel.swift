@@ -1451,8 +1451,9 @@ public extension AppModel {
         deskLoading = false
         switch r {
         case let .success(d):
-            desk = d
-            deskError = nil
+            // 주기 읽기에서 바뀐 것이 없으면 알리지 않는다 — 같은 내용으로 화면 전체를 다시 그리지 않게
+            if desk != d { desk = d }
+            if deskError != nil { deskError = nil }
         case let .failure(e):
             deskError = "보고함을 읽지 못했습니다 — \(Self.deskMessage(e))"
         }

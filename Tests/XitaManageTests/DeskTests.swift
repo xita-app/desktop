@@ -90,7 +90,7 @@ final class DeskTests: DaemonCase {
 
     func testBridgeDecodesCardsAndRecords() throws {
         let d = try XitaBridge().desk()
-        XCTAssertEqual(d.counts, .init(decide: 4, working: 0, reports: 2))
+        XCTAssertEqual(d.counts, .init(decide: 4, working: 0, reports: 1), "기록 2개는 내용 보고 1건")
         XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a2", "a3", "a4"])
         let a1 = try XCTUnwrap(card("a1", in: d))
         XCTAssertEqual(a1.product, "novel")
@@ -356,10 +356,11 @@ final class DeskTests: DaemonCase {
         XCTAssertEqual(DeskPhase.of(c), .decide, "기한이 지나면 다시 올라온다")
         XCTAssertEqual(DeskDates.short("2026-11-20"), "11월 20일")
         XCTAssertEqual(DeskPhase.of(DeskCard(id: "y", status: "processing")), .working)
-        // 확인할 보고 묶음: 이어진 기록은 한 묶음
-        let rec = { (k: String) in DeskItem.record(DeskRecord(key: k)) }
-        let segs = DeskSegment.split([rec("r1"), rec("r2"), .advice(DeskCard(id: "c1", status: "reported")), rec("r3")])
-        XCTAssertEqual(segs.map(\.id), ["records:r1", "advice:c1", "records:r3"])
+        // 내용 보고는 글 한 줄
+        var r = DeskRecord(key: "r1")
+        r.kind = "research"
+        r.name = "경쟁 제품 6개 비교"
+        XCTAssertEqual(DeskNotesCard.text(r, product: "Novel"), "Novel · 경쟁 조사 — 경쟁 제품 6개 비교")
         XCTAssertEqual(DeskCardView.processMessage("Novel"),
                        "AI 가 Novel 저장소에서 바로 처리하고 보고합니다. 로컬 커밋까지 하고 푸시·배포 같은 바깥 일은 하지 않습니다.")
     }

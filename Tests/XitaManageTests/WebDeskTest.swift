@@ -109,7 +109,7 @@ final class WebDeskTest: DaemonCase {
               const tab = (document.querySelector('[data-desk-tab="decide"]')?.textContent || '').match(/\\((\\d+)\\)/)?.[1] || '?';
               const badge = [...document.querySelectorAll('#nav .nav-item')].find(a => a.textContent.includes('보고함'))?.querySelector('.badge')?.textContent || '';
               const groups = document.querySelectorAll('.desk-group').length;
-              return [ids, tab === '4' ? 'tab ok' : 'tab ' + tab, badge === '6' ? 'badge ok' : 'badge ' + badge, groups === 0 ? 'no approvals' : 'groups ' + groups].join('|') })()
+              return [ids, tab === '4' ? 'tab ok' : 'tab ' + tab, badge === '5' ? 'badge ok' : 'badge ' + badge, groups === 0 ? 'no approvals' : 'groups ' + groups].join('|') })()
             """)
         XCTAssertEqual(first, "a1,a2,a3,a4|tab ok|badge ok|no approvals")
 

@@ -117,7 +117,7 @@ struct DeskView: View {
             XEmpty("처리 중인 제안이 없습니다 — '즉시 처리'를 누르면 여기서 차례대로 처리합니다", icon: "gearshape.2")
                 .padding(XUI.pad).xCardSurface()
         } else {
-            VStack(spacing: XUI.gap) {
+            LazyVStack(spacing: XUI.gap) {
                 ForEach(cards) { c in DeskCardView(card: c, phase: .working) }
             }
         }
@@ -127,7 +127,7 @@ struct DeskView: View {
 
     @ViewBuilder private var reportsTab: some View {
         let items = model.desk?.reports ?? []
-        VStack(alignment: .leading, spacing: XUI.gap) {
+        LazyVStack(alignment: .leading, spacing: XUI.gap) {
             HStack(spacing: 12) {
                 AutopilotControl()
                 Spacer(minLength: 8)
@@ -143,20 +143,9 @@ struct DeskView: View {
                 XEmpty("확인할 보고가 없습니다 — 처리 결과와 자동 정리 기록이 여기로 옵니다", icon: "tray")
                     .padding(XUI.pad).xCardSurface()
             } else {
-                ForEach(DeskSegment.split(items)) { seg in
-                    switch seg.kind {
-                    case let .card(c):
-                        DeskCardView(card: c, phase: .reported)
-                    case let .records(rs):
-                        VStack(spacing: 0) {
-                            ForEach(Array(rs.enumerated()), id: \.1.id) { idx, r in
-                                if idx > 0 { XRowDivider(inset: 44) }
-                                DeskRecordRow(record: r)
-                            }
-                        }
-                        .xCardSurface()
-                    }
-                }
+                ForEach(items.compactMap(\.card)) { c in DeskCardView(card: c, phase: .reported) }
+                let records = items.compactMap(\.record)
+                if !records.isEmpty { DeskNotesCard(records: records) }
             }
         }
     }
@@ -180,7 +169,7 @@ struct DeskView: View {
             XEmpty("아직 지난 결정이 없습니다", icon: "clock.arrow.circlepath")
                 .padding(XUI.pad).xCardSurface()
         } else {
-            VStack(spacing: XUI.gap) {
+            LazyVStack(spacing: XUI.gap) {
                 ForEach(cards) { c in DeskCardView(card: c, phase: .past) }
             }
         }
@@ -200,7 +189,12 @@ struct DeskDecideTab: View {
 
     var body: some View {
         let cards = (model.desk?.decide ?? []).compactMap(\.card)
-        VStack(alignment: .leading, spacing: XUI.gap) {
+        /* 보이는 카드만 그리기 (변경, 2026-12-22)
+         * 변경 전 정책: 보고함 네 탭이 카드를 일반 스택에 담아, 화면 밖 카드까지 열 때·갱신할 때마다 모두 그렸다.
+         * 변경 후 정책: 지연 스택으로 보이는 카드만 그린다.
+         * 변경 이유: 카드가 많으면 보고함이 늦게 열린다 (사용자 2026-12-22).
+         * 영향 범위: 보고함 네 탭의 그리기 성능만. 내용·동작은 그대로다. */
+        LazyVStack(alignment: .leading, spacing: XUI.gap) {
             if cards.isEmpty {
                 XEmpty(model.desk?.analysis?.at == nil
                        ? "아직 분석 전입니다 — 'AI 분석'을 누르면 수익·기능·오류·출시 제안을 만듭니다"
@@ -707,35 +701,69 @@ struct DeskDeleteForm: View {
 
 // ---- 자동 정리 기록 (확인할 보고) ------------------------------------------------------
 
-/// 확인할 보고 목록 묶음: 제안 보고는 카드 하나씩, 이어진 자동 정리 기록은 한 카드에 줄로
-struct DeskSegment: Identifiable {
-    enum Kind {
-        case card(DeskCard)
-        case records([DeskRecord])
+/* 내용 보고 묶음 (변경, 2026-12-22)
+ * 변경 전 정책: 자동 정리 기록마다 확인·되돌리기 단추가 붙은 줄을 하나씩 보여, 하나하나 확인해야 했다.
+ * 변경 후 정책: 기록을 한 카드에 글로만 모으고 '확인' 하나로 모두 닫는다. 되돌리기·대상 열기는 접힌 '자세히' 안에 둔다.
+ *   실제 진행이 필요한 제안은 데몬이 '결정할 것' 카드로 올린다.
+ * 변경 이유: 내용만 알리는 보고가 너무 많았다 (사용자 요청 2026-12-22). 웹과 같은 구성·문구.
+ * 영향 범위: 보고함 확인할 보고 탭. */
+struct DeskNotesCard: View {
+    @EnvironmentObject private var model: AppModel
+    let records: [DeskRecord]
+    @State private var expanded = false
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("이렇게 작업했습니다").font(.headline)
+                Text("\(records.count)건").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if busy { ProgressView().controlSize(.small) }
+                Button("확인") { ack() }.controlSize(.small).disabled(busy)
+            }
+            ForEach(records) { r in
+                Text("· " + Self.text(r, product: r.product.map { model.item("products", $0)?.name ?? $0 }))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            DisclosureGroup("자세히 · 되돌리기", isExpanded: $expanded) {
+                VStack(spacing: 0) {
+                    ForEach(records) { r in DeskRecordRow(record: r) }
+                }
+            }
+            .font(.caption)
+        }
+        .padding(XUI.pad)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .xCardSurface()
     }
 
-    let id: String
-    let kind: Kind
-
-    static func split(_ items: [DeskItem]) -> [DeskSegment] {
-        var out: [DeskSegment] = []
-        var run: [DeskRecord] = []
-        func flush() {
-            guard let first = run.first else { return }
-            out.append(DeskSegment(id: "records:" + first.key, kind: .records(run)))
-            run = []
+    /// 한 줄 글: 무엇을 했는지만
+    static func text(_ r: DeskRecord, product: String?) -> String {
+        let name = r.name ?? r.target ?? ""
+        let what: String
+        switch r.kind {
+        case "move":
+            what = name + ": " + [r.from, r.to].compactMap { $0 }.map { XUI.termStatus($0) }.joined(separator: " → ")
+        case "version": what = [r.from, r.to].compactMap { $0 }.joined(separator: " → ")
+        case "release": what = name + " 출시됨"
+        default: what = r.name ?? r.reason ?? name
         }
-        for item in items {
-            switch item {
-            case let .advice(c):
-                flush()
-                out.append(DeskSegment(id: "advice:" + c.id, kind: .card(c)))
-            case let .record(r):
-                run.append(r)
+        return (product.map { $0 + " · " } ?? "") + XUI.recordKindLabel(r.kind) + " — " + what
+    }
+
+    private func ack() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await model.deskAck(keys: records.map(\.key)) } catch {
+                self.error = "확인하지 못했습니다 — \(AppModel.deskMessage(error))"
             }
         }
-        flush()
-        return out
     }
 }
 
