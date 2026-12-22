@@ -65,9 +65,14 @@ final class WebChatReloadTest: DaemonCase {
         let remembered = { (key: String) async -> String in await self.str(web, "sessionStorage.getItem('\(key)') || ''") }
         let errorToasts = "[...document.querySelectorAll('#toasts .toast.error')].map((t) => t.innerText).join(' | ')"
 
+        // 고정 대기 뒤에도 기록이 아직 안 그려졌으면 보일 때까지 더 기다린다 (맥이 바쁘면 늦게 뜬다). 단언은 그대로 아래에서 한다.
+        // 고정 대기를 먼저 두는 이유: 새로고침 직전 화면에 남은 같은 글을 새 화면으로 잘못 보지 않게
+        let settle = { (text: String) async throws in _ = try await self.waitUntil(web, "(\(log)).includes('\(text)')") }
+
         // 처음 연 탭: 폴더의 최근 대화(B)
         _ = await js(web, "location.hash = '#/p/demo/chat'")
         try await Task.sleep(for: .milliseconds(2500))
+        try await settle("B 대화 답")
         var shown = await str(web, log)
         XCTAssertTrue(shown.contains("B 대화 답") && !shown.contains("A 대화"), "처음 연 탭은 폴더의 최근 대화: \(shown.prefix(200))")
 
@@ -79,12 +84,14 @@ final class WebChatReloadTest: DaemonCase {
               q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })()
             """)
         try await Task.sleep(for: .milliseconds(1500))
+        try await settle("A 대화 답")
         shown = await str(web, log)
         XCTAssertTrue(shown.contains("A 대화 답") && !shown.contains("B 대화"), "A 대화로 바꿈: \(shown.prefix(200))")
 
         // 새로고침: 보던 A 를 다시 연다 (전에는 폴더의 최근 대화 B 가 열렸다)
         _ = await js(web, "location.reload()")
         try await Task.sleep(for: .seconds(3))
+        try await settle("A 대화 답")
         shown = await str(web, log)
         XCTAssertTrue(shown.contains("A 대화 질문") && shown.contains("A 대화 답") && !shown.contains("B 대화"), "새로고침해도 보던 A 대화: \(shown.prefix(200))")
         let afterReload = await remembered("xita.chat.sid.demo")
@@ -93,6 +100,7 @@ final class WebChatReloadTest: DaemonCase {
         // 보던 대화가 지워졌으면(404) 오류 없이 폴더의 최근 대화로
         _ = await js(web, "sessionStorage.setItem('xita.chat.sid.demo', 'gone-session'); location.reload()")
         try await Task.sleep(for: .seconds(3))
+        try await settle("B 대화 답")
         shown = await str(web, log)
         XCTAssertTrue(shown.contains("B 대화 답"), "지워진 대화 대신 폴더의 최근 대화: \(shown.prefix(200))")
         let afterGone = await remembered("xita.chat.sid.demo")
@@ -103,6 +111,7 @@ final class WebChatReloadTest: DaemonCase {
         // 보고함 대화: 새로고침해도 새 세션을 만들지 않고 같은 대화를 연다 (전에는 새로고침마다 새 세션)
         _ = await js(web, "location.hash = '#/desk/chat'")
         try await Task.sleep(for: .milliseconds(2500))
+        _ = try await waitUntil(web, "!!sessionStorage.getItem('xita.chat.sid.')")
         let deskSid = await remembered("xita.chat.sid.")
         XCTAssertFalse(deskSid.isEmpty, "보고함 대화를 기억")
         let before = sessionCount()
