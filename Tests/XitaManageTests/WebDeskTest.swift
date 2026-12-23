@@ -115,7 +115,10 @@ final class WebDeskTest: DaemonCase {
         let next = await str(web, "[...document.querySelectorAll('[data-fold=\"backlog\"] .desk-card')].map(c => c.dataset.card).join(',')")
         XCTAssertEqual(next, "a4", "다음 제안에 접혀 있다")
         let approve = await str(web, "[...document.querySelectorAll('[data-card=\"a1\"] .desk-tools button')].map(b => b.textContent).join(',')")
-        XCTAssertTrue(approve.contains("승인,로컬까지만"), approve)
+        XCTAssertTrue(approve.contains("승인,작업만 하고 배포 안 함"), approve)
+        // 같은 앱의 제안이 둘이면 머리에 '모두 승인', 제품 없는 제안에는 없다
+        let heads = await str(web, "[...document.querySelectorAll('[data-desk-list=\"decide\"] .desk-app-head')].map(h => h.dataset.app + ':' + h.querySelector('[data-act=\"desk-approve-all\"]').dataset.ids).join('|')")
+        XCTAssertEqual(heads, "novel:a1,a2")
 
         // 삭제: 이유 없이 보내면 거절(빨간 글), 이유·메모를 넣으면 지난 것으로
         _ = await js(web, "document.querySelector('[data-act=\"desk-delete\"][data-id=\"a1\"]').click()")

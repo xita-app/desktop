@@ -383,6 +383,13 @@ final class DeskTests: DaemonCase {
         r.name = "경쟁 제품 6개 비교"
         XCTAssertEqual(DeskNotesCard.text(r, product: "Novel"), "Novel · 경쟁 조사 — 경쟁 제품 6개 비교")
         XCTAssertEqual(DeskCardView.processMessage("Novel"),
-                       "AI 가 Novel 저장소에서 바로 처리하고 보고합니다. 로컬 커밋까지 하고 푸시·배포 같은 바깥 일은 하지 않습니다.")
+                       "AI 가 Novel 저장소에서 작업하고 보고합니다. 이 컴퓨터에 커밋까지만 하고 푸시·배포·스토어 반영은 하지 않습니다.")
+        XCTAssertTrue(DeskCardView.approveMessage("Novel").contains("커밋·푸시하고"), "승인은 푸시까지라고 알린다")
+        // 결정할 것은 앱별로 묶는다. 제품 없는 제안은 한 장씩
+        let groups = DeskDecideGroup.make([
+            DeskCard(id: "1", product: "a"), DeskCard(id: "2"), DeskCard(id: "3", product: "b"), DeskCard(id: "4", product: "a"), DeskCard(id: "5"),
+        ])
+        XCTAssertEqual(groups.map { $0.cards.map(\.id) }, [["1", "4"], ["2"], ["3"], ["5"]])
+        XCTAssertTrue(DeskAppHead.message("Novel", 2).contains("한 번만 하고, 보고도 하나로"))
     }
 }

@@ -30,6 +30,20 @@ struct MDListItem: Equatable {
 enum Markdown {
     static let previewLangs: Set<String> = ["html", "svg", "mermaid"]
 
+    /// 배포 요청 블록(ship)을 한 줄 글로 (웹 shipLine 과 같은 문구)
+    static func shipLine(_ json: String, closed: Bool) -> String {
+        guard closed else { return "배포 요청을 적는 중…" }
+        guard let o = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+            return "배포 요청을 읽지 못했습니다"
+        }
+        func on(_ k: String) -> Bool { o[k] as? Bool == true }
+        var want: [String] = []
+        if on("push"), !on("deploy") { want.append("푸시") }
+        if on("listing") { want.append("스토어 문구") }
+        if on("deploy") { want.append("푸시·앱 배포") }
+        return want.isEmpty ? "xita 에 맡긴 배포 없음" : "xita 에 맡긴 것: " + want.joined(separator: " · ")
+    }
+
     static func parse(_ src: String) -> [MDBlock] {
         parseAll(src).blocks
     }
@@ -121,7 +135,9 @@ enum Markdown {
                 while i < lines.count, !trimmed(lines[i]).hasPrefix(f.mark) { body.append(lines[i]); i += 1 }
                 let closed = i < lines.count
                 i += 1
-                out.append(.code(lang: f.lang, text: body.joined(separator: "\n"), closed: closed))
+                // 데몬에 넘기는 배포 요청은 원문 대신 한 줄 글로 (2026-12-23, 웹 mdBlocks 와 같다)
+                out.append(f.lang == "ship" ? .paragraph(shipLine(body.joined(separator: "\n"), closed: closed))
+                           : .code(lang: f.lang, text: body.joined(separator: "\n"), closed: closed))
                 starts.append(blockStart)
                 continue
             }

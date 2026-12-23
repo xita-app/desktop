@@ -1012,6 +1012,21 @@ public struct DeskCard: Decodable, Sendable, Equatable, Identifiable {
     public var change: String?
     public var report: Report?
     public var updated: String?
+    /// 처리는 끝났지만 아직 푸시·배포하지 않았다
+    public var pending: Bool?
+    /// 푸시·스토어 반영·배포까지 승인한 처리
+    public var ship: Bool?
+    /// 함께 처리하는 같은 제품의 제안
+    public var with: [Member]?
+
+    public struct Member: Decodable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var title: String?
+        public var why: String?
+        public var action: String?
+        /// 전에 따로 받은 보고
+        public var report: String?
+    }
 
     public struct Report: Decodable, Sendable, Equatable {
         public var at: String?
@@ -1501,6 +1516,11 @@ public extension XitaBridge {
         if let until, !until.isEmpty { body["until"] = until }
         if let message, !message.isEmpty { body["message"] = message }
         return try fetch(DeskActResult.self, "POST", "/v1/desk/advice/\(Self.escapePath(id))", body: body, timeout: 60)
+    }
+
+    /// 여러 제안을 한 번에 승인한다 (같은 제품이면 처리·배포·보고도 한 번). 돌려준 값은 맡긴 뒤의 보고함
+    func deskApprove(ids: [String]) throws -> DeskOverview {
+        try fetch(DeskOverview.self, "POST", "/v1/desk/approve", body: ["ids": ids])
     }
 
     /// 자동 정리 기록 확인. 돌려준 값은 확인 뒤의 보고함

@@ -1503,6 +1503,20 @@ public extension AppModel {
         }
     }
 
+    /// 여러 제안을 한 번에 승인 (같은 제품이면 처리·배포·보고도 한 번)
+    func deskApprove(ids: [String]) async throws {
+        let bridge = XitaBridge()
+        let r = await Task.detached { Result { try bridge.deskApprove(ids: ids) } }.value
+        switch r {
+        case let .success(d):
+            desk = d
+            deskError = nil
+        case let .failure(e):
+            await reloadDesk()
+            throw e
+        }
+    }
+
     /// 자동 정리 한 건 되돌리기 (op_id). 보고함·목록을 다시 읽는다
     func deskUndo(opId: String) async throws {
         let bridge = XitaBridge()

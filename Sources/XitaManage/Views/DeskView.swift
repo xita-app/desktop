@@ -21,8 +21,8 @@ import XitaCoreBridge
  * 변경 전 정책: 자동 정리 기록과 모든 처리 결과가 '확인할 보고'에 쌓여 정할 것이 없어도 확인을 눌러야 했다.
  *   제안은 온 순서대로 전부 보였고, 즉시 처리는 로컬 커밋에서 멈췄다.
  * 변경 후 정책: '답할 보고'에는 실패했거나 소유자가 정할 것이 남은 처리만 온다. 자동 정리 기록은 '지난 것' 안에 확인 단추 없이 접어 둔다.
- *   결정할 것은 매출 효과순 몇 개만 보이고 나머지는 '다음 제안'에 접는다. '승인'은 스토어 문구 반영·앱 배포까지,
- *   '로컬까지만'은 전처럼 로컬 커밋까지. 나간 제안의 앞뒤 수치는 '지난 것'의 성적표에 보인다.
+ *   결정할 것은 매출 효과순 몇 개만 보이고 나머지는 '다음 제안'에 접는다. '승인'은 커밋·푸시·스토어 문구 반영·앱 배포까지,
+ *   '작업만 하고 배포 안 함'은 이 컴퓨터의 커밋까지 (이름·푸시 2026-12-23). 나간 제안의 앞뒤 수치는 '지난 것'의 성적표에 보인다.
  * 변경 이유: 의미 없는 확인을 없애고 성장 제안에 집중 (사용자 요청 2026-12-22). 웹과 같은 구성·문구.
  * 영향 범위: 보고함 네 탭·홈 요약·제품 '이 제품 제안'·대화 위 제안 막대. */
 struct DeskView: View {
@@ -218,12 +218,12 @@ struct DeskDecideTab: View {
                        : "지금 결정할 제안이 없습니다", icon: "sparkles")
                     .padding(XUI.pad).xCardSurface()
             } else {
-                ForEach(cards) { c in DeskCardView(card: c, phase: .decide) }
+                DeskDecideList(cards: cards)
             }
             if !next.isEmpty {
                 DisclosureGroup("다음 제안 \(next.count)개 · 위에서 정하면 차례로 올라옵니다", isExpanded: $showNext) {
                     LazyVStack(alignment: .leading, spacing: XUI.gap) {
-                        ForEach(next) { c in DeskCardView(card: c, phase: .decide) }
+                        DeskDecideList(cards: next)
                     }
                     .padding(.top, 8)
                 }
@@ -406,6 +406,92 @@ enum DeskNav {
     }
 }
 
+/// 결정할 것의 앱 하나 묶음. 제품 없는 제안은 한 장씩
+struct DeskDecideGroup: Identifiable, Equatable {
+    var id: String
+    var product: String?
+    var cards: [DeskCard]
+
+    /// 같은 앱끼리 모은다 (먼저 나온 앱부터, 안의 순서는 그대로)
+    static func make(_ cards: [DeskCard]) -> [DeskDecideGroup] {
+        var out: [DeskDecideGroup] = []
+        for c in cards {
+            let p = c.product.flatMap { $0.isEmpty ? nil : $0 }
+            if let p, let i = out.firstIndex(where: { $0.product == p }) {
+                out[i].cards.append(c)
+            } else {
+                out.append(DeskDecideGroup(id: p ?? "-\(c.id)", product: p, cards: [c]))
+            }
+        }
+        return out
+    }
+}
+
+/* 결정할 것을 앱별로 묶기 (새, 2026-12-23)
+ * 변경 전 정책: 제안을 한 장씩 보여 하나씩 승인했다. 같은 앱의 제안 여럿을 승인하면 처리·배포·보고가 그만큼 따로였다.
+ * 변경 후 정책: 같은 앱의 제안이 둘 이상이면 한데 모으고 머리에 '모두 승인'을 둔다. 처리·배포·보고는 앱마다 한 번이다.
+ *   카드의 승인·나중에·삭제로 하나씩 정할 수도 있다.
+ * 변경 이유: 여러 사항이면 묶어서 보고하고 한 번에 처리하게 (사용자 요청 2026-12-23). 웹 deskDecideList 와 같은 구성·문구.
+ * 영향 범위: 보고함 결정할 것·다음 제안의 순서와 묶음 머리. */
+struct DeskDecideList: View {
+    let cards: [DeskCard]
+
+    var body: some View {
+        ForEach(DeskDecideGroup.make(cards)) { g in
+            if let p = g.product, g.cards.count > 1 { DeskAppHead(product: p, ids: g.cards.map(\.id)) }
+            ForEach(g.cards) { c in DeskCardView(card: c, phase: .decide) }
+        }
+    }
+}
+
+struct DeskAppHead: View {
+    @EnvironmentObject private var model: AppModel
+    let product: String
+    let ids: [String]
+    @State private var confirm = false
+    @State private var busy = false
+    @State private var error: String?
+
+    private var name: String { model.item("products", product)?.name ?? product }
+
+    /// 확인 문구 (웹과 같은 말)
+    static func message(_ name: String, _ count: Int) -> String {
+        "\(name): 제안 \(count)건을 한 번에 처리합니다. 검증을 통과하면 커밋·푸시하고 스토어 문구 반영과 앱 프로덕션 배포(심사 제출)를 한 번만 하고, 보고도 하나로 옵니다. 아직 푸시하지 않은 이전 커밋도 함께 올라갑니다. 가격 변경과 돈 쓰는 광고는 하지 않고 초안만 만들어 묻습니다."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(name).font(.headline)
+                Text("제안 \(ids.count)건").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if busy { ProgressView().controlSize(.small) }
+                Button("모두 승인") { confirm = true }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(busy)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+        }
+        .padding(.top, 6)
+        .confirmationDialog("\(name) 제안을 모두 승인할까요?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("모두 승인하고 끝까지 실행") { approve() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text(Self.message(name, ids.count))
+        }
+    }
+
+    private func approve() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await model.deskApprove(ids: ids) } catch { self.error = AppModel.deskMessage(error) }
+        }
+    }
+}
+
 /* 보고함 제안 카드 (새 — 옛 AdviceCard 를 대신한다)
  * 변경 전 정책: 카드는 종류·영향·제목·근거·할 일과 '할 일로 만들기'·'숨기기' 두 단추뿐이었다.
  * 변경 후 정책: 칸(phase)에 따라 —
@@ -438,13 +524,34 @@ struct DeskCardView: View {
     private var productName: String? {
         card.product.map { model.item("products", $0)?.name ?? $0 }
     }
+    private var members: [DeskCard.Member] { card.with ?? [] }
+    /// 함께 처리한 제안이 있으면 앱 이름과 개수가 제목이다
+    private var title: String {
+        members.isEmpty ? card.title ?? "" : "\(productName ?? "") 제안 \(members.count + 1)건"
+    }
+
+    /// 함께 처리한 제안 목록. 전에 따로 받은 보고가 있으면 접어 둔다 (웹 deskWith 와 같다)
+    private var memberList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("· \(card.title ?? "")").fixedSize(horizontal: false, vertical: true)
+            ForEach(members) { m in
+                if let r = m.report, !r.isEmpty {
+                    DisclosureGroup("· \(m.title ?? m.id) (이전 보고)") { MarkdownView(text: r).padding(8) }
+                } else {
+                    Text("· \(m.title ?? m.id)").fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.callout)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            Text(card.title ?? "").font(.headline)
+            Text(title).font(.headline)
                 .lineLimit(expanded ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
+            if !members.isEmpty { memberList }
             content
             actions
             if let error {
@@ -484,8 +591,8 @@ struct DeskCardView: View {
         } message: {
             Text(DeskCardView.approveMessage(productName))
         }
-        .confirmationDialog("로컬까지만 처리할까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
-            Button("처리") { run("process") }
+        .confirmationDialog("작업만 하고 배포는 하지 않을까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
+            Button("작업만 하기") { run("process") }
             Button("취소", role: .cancel) {}
         } message: {
             Text(DeskCardView.processMessage(productName))
@@ -509,12 +616,12 @@ struct DeskCardView: View {
 
     /// 승인 확인 문구 (웹과 같은 말)
     static func approveMessage(_ product: String?) -> String {
-        "\(product.map { "\($0): " } ?? "")AI 가 끝까지 실행합니다. 검증을 통과하면 스토어 문구 반영과 앱 프로덕션 배포(심사 제출)까지 합니다. 가격 변경과 돈 쓰는 광고는 하지 않고 초안만 만들어 묻습니다."
+        "\(product.map { "\($0): " } ?? "")AI 가 끝까지 실행합니다. 검증을 통과하면 커밋·푸시하고 스토어 문구 반영과 앱 프로덕션 배포(심사 제출)까지 합니다. 아직 푸시하지 않은 이전 커밋도 함께 올라갑니다. 가격 변경과 돈 쓰는 광고는 하지 않고 초안만 만들어 묻습니다."
     }
 
-    /// 로컬까지만 처리 확인 문구 (웹과 같은 말)
+    /// 작업만 하기 확인 문구 (웹과 같은 말)
     static func processMessage(_ product: String?) -> String {
-        "AI 가 \(product ?? "기본 작업 폴더") 저장소에서 바로 처리하고 보고합니다. 로컬 커밋까지 하고 푸시·배포 같은 바깥 일은 하지 않습니다."
+        "AI 가 \(product ?? "기본 작업 폴더") 저장소에서 작업하고 보고합니다. 이 컴퓨터에 커밋까지만 하고 푸시·배포·스토어 반영은 하지 않습니다."
     }
 
     // ---- 머리: 종류·영향·상태·제품 ----
@@ -557,6 +664,7 @@ struct DeskCardView: View {
             } else {
                 XPill("실패", color: .red, icon: "xmark.octagon")
             }
+            if card.pending == true { XPill("아직 안 나감", color: .orange) }
         case .past:
             XPill(XUI.deskPastLabel(card), color: .secondary)
         }
@@ -567,17 +675,17 @@ struct DeskCardView: View {
     @ViewBuilder private var content: some View {
         switch stage {
         case .decide, .past:
-            if let why = card.why, !why.isEmpty {
+            if members.isEmpty, let why = card.why, !why.isEmpty {
                 Text(why).font(.callout).foregroundStyle(.secondary)
                     .lineSpacing(XUI.lineSpacing).lineLimit(expanded ? nil : (stage == .past ? 1 : 2))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let action = card.action, !action.isEmpty, stage == .decide || expanded {
+            if members.isEmpty, let action = card.action, !action.isEmpty, stage == .decide || expanded {
                 Label(action, systemImage: "arrow.right.circle")
                     .font(.callout).lineLimit(expanded ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let gain = card.expected, !gain.isEmpty {
+            if members.isEmpty, let gain = card.expected, !gain.isEmpty {
                 Text("기대 효과 · \(gain)" + (card.metric.map { " (볼 지표: \($0))" } ?? ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(expanded ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -648,9 +756,9 @@ struct DeskCardView: View {
             .help("AI 와 이 제안을 대화로 따져 봅니다 (제품 저장소에서)")
         Button("승인") { confirmApprove = true }
             .buttonStyle(.borderedProminent)
-            .help("AI 가 스토어 반영·배포까지 끝냅니다")
-        Button("로컬까지만") { confirmProcess = true }
-            .help("AI 가 처리하고 로컬 커밋에서 멈춥니다")
+            .help("AI 가 커밋·푸시·스토어 반영·배포까지 끝냅니다")
+        Button("작업만 하고 배포 안 함") { confirmProcess = true }
+            .help("AI 가 작업하고 이 컴퓨터에 커밋한 뒤 멈춥니다")
         Button("할 일로") { makeTodo() }
         // 바로 완료 (2026-12-09): 처리·할 일 없이 지난 것으로 옮긴다. 다시 꺼내기로 되돌린다 — 웹 deskCard 와 같다
         Button("완료") { run("done") }
@@ -681,7 +789,8 @@ struct DeskCardView: View {
             Button("대화에서 이어가기") { open(s) }
         }
         Button("할 일로") { makeTodo() }
-        Button("다시 처리") { confirmProcess = true }
+        // 처음 맡긴 범위 그대로 다시 한다 (승인한 것은 배포까지)
+        Button("다시 처리") { if card.ship == true { confirmApprove = true } else { confirmProcess = true } }
     }
 
     /* 지난 것 대화 보기 (변경)
@@ -1174,7 +1283,7 @@ struct DeskChatBar: View {
         .overlay(alignment: .bottom) { Divider() }
         .confirmationDialog("승인할까요?", isPresented: $confirmProcess, titleVisibility: .visible) {
             Button("승인하고 끝까지 실행") { if let c { run(c, "process", ship: true) } }
-            Button("로컬까지만") { if let c { run(c, "process") } }
+            Button("작업만 하고 배포 안 함") { if let c { run(c, "process") } }
             Button("취소", role: .cancel) {}
         } message: {
             Text(DeskCardView.approveMessage(c?.product.map { model.item("products", $0)?.name ?? $0 }))
