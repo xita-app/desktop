@@ -38,7 +38,8 @@ final class WebChatReloadTest: DaemonCase {
         (try? FileManager.default.contentsOfDirectory(atPath: home + "/sessions"))?.count ?? 0
     }
 
-    func testReloadReopensTheConversationYouWereViewing() async throws {
+    /// 저장소 폴더가 있는 제품 하나와 그 폴더의 대화 둘(A, 더 나중인 B)
+    private func seedDemo() throws {
         _ = try XitaBridge().call("POST", "/v1/ws/op", body: [
             "op_id": "t-\(UUID().uuidString)", "device_id": "test", "target": "product", "target_id": "demo",
             "base_revision": 0, "kind": "create",
@@ -50,7 +51,48 @@ final class WebChatReloadTest: DaemonCase {
         free(rp)
         try seed(older, cwd: real, ask: "A 대화 질문", answer: "A 대화 답")
         try seed(newer, cwd: real, ask: "B 대화 질문", answer: "B 대화 답")
+    }
 
+    /// 제품 현황(저장소 폴더)이 늦게 와도 폴더의 최근 대화를 연다. 폴더를 모르는 채로 빈 새 대화를 만들지 않는다.
+    /// 현황·폴더 없는 대화·대화 목록의 응답을 일부러 늦춰, 가끔만 겹치던 순서를 매번 만든다
+    func testChatOpenedBeforeThePortfolioArrivesShowsTheFolderConversation() async throws {
+        try seedDemo()
+        let cfg = WKWebViewConfiguration()
+        let slow = """
+        window.__go = null;
+        const gate = new Promise((r) => { window.__go = r; });
+        const realFetch = window.fetch.bind(window);
+        window.fetch = async (url, opts) => {
+          const path = String(url), method = opts?.method || 'GET';
+          if (path === '/v1/portfolio' && method === 'GET') await gate;
+          const res = await realFetch(url, opts);
+          if (path.startsWith('/v1/sessions?dir=')) await new Promise((r) => setTimeout(r, 2500));
+          if (path === '/v1/sessions' && method === 'POST' && !JSON.parse(opts.body).cwd) await new Promise((r) => setTimeout(r, 1500));
+          return res;
+        };
+        """
+        cfg.userContentController.addUserScript(WKUserScript(source: slow, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 900), configuration: cfg)
+        web.load(URLRequest(url: XitaBridge.base.appendingPathComponent("app/")))
+        try await waitForAppReady(web)
+        let before = sessionCount()
+
+        _ = await js(web, "location.hash = '#/p/demo/chat'")
+        try await Task.sleep(for: .milliseconds(700))
+        _ = await js(web, "window.__go()")
+        try await expectEventually(web, "(document.querySelector('.ws-log')?.innerText || '').includes('B 대화 답')",
+                                   "현황이 늦게 와도 폴더의 최근 대화가 보인다")
+        // 늦게 끝나는 요청이 있어도 그대로다
+        try await Task.sleep(for: .seconds(2))
+        let shown = await str(web, "document.querySelector('.ws-log')?.innerText || ''")
+        XCTAssertTrue(shown.contains("B 대화 답"), "보던 대화가 바뀌지 않는다: \(shown.prefix(200))")
+        let sid = await str(web, "sessionStorage.getItem('xita.chat.sid.demo') || ''")
+        XCTAssertEqual(sid, newer)
+        XCTAssertEqual(sessionCount(), before, "빈 새 대화를 만들지 않는다")
+    }
+
+    func testReloadReopensTheConversationYouWereViewing() async throws {
+        try seedDemo()
         let cfg = WKWebViewConfiguration()
         let catcher = """
         window.__errs = [];
