@@ -89,9 +89,12 @@ final class DeskTests: DaemonCase {
 
     func testBridgeDecodesCardsAndRecords() throws {
         let d = try XitaBridge().desk()
-        XCTAssertEqual(d.counts, .init(decide: 3, working: 0, reports: 0), "자동 기록은 확인할 것으로 세지 않는다")
-        XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a2", "a3"], "매출 효과순, 한 제품은 둘까지")
-        XCTAssertEqual((d.backlog ?? []).compactMap(\.card).map(\.id), ["a4"], "나머지는 다음 제안")
+        XCTAssertEqual(d.counts, .init(decide: 2, working: 0, reports: 0), "앱 하나와 제품 없는 제안 하나. 자동 기록은 세지 않는다")
+        XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a2", "a4", "a3"], "한 앱의 제안은 매출 효과순으로 모두 함께")
+        XCTAssertEqual((d.backlog ?? []).compactMap(\.card).map(\.id), [], "한 앱이 다음 보고로 갈라지지 않는다")
+        XCTAssertEqual(d.apps?.map(\.product), ["novel"])
+        XCTAssertEqual(d.apps?.first?.items.map(\.id), ["a1", "a2", "a4"])
+        XCTAssertNil(d.apps?.first?.headline, "정리 담당의 보고가 아직 없으면 묶기만 한다")
         XCTAssertTrue(d.reports.isEmpty)
         XCTAssertEqual(d.outcomes, [])
         XCTAssertEqual(d.paused, false)
@@ -135,7 +138,7 @@ final class DeskTests: DaemonCase {
         let del = try await model.deskAct("a2", "delete", reason: "wrong", note: "방향이 다름")
         XCTAssertEqual(del.card?.status, "deleted")
         var d = try XCTUnwrap(model.desk)
-        XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a3", "a4"], "하나를 정하면 다음 제안이 올라온다")
+        XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a4", "a3"], "지운 것만 앱 보고에서 빠진다")
         let gone = try XCTUnwrap(d.past.compactMap(\.card).first { $0.id == "a2" })
         XCTAssertEqual(gone.reason, "wrong")
         XCTAssertEqual(gone.note, "방향이 다름")
@@ -143,7 +146,7 @@ final class DeskTests: DaemonCase {
         // 다시 꺼내기 → 결정할 것 (새 것)
         try await model.deskAct("a2", "reopen")
         d = try XCTUnwrap(model.desk)
-        XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a2", "a3"])
+        XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a1", "a2", "a4", "a3"])
         XCTAssertEqual(card("a2", in: d)?.status, "new")
         XCTAssertNil(card("a2", in: d)?.reason)
 
@@ -182,6 +185,19 @@ final class DeskTests: DaemonCase {
         d = try XCTUnwrap(model.desk)
         XCTAssertEqual(d.past.compactMap(\.card).filter { $0.status == "todo" }.map(\.id).sorted(), ["a1", "a3"])
         XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a4"], "남은 결정할 것")
+    }
+
+    /// 앱 보고에서 뺀 항목은 지우지 않고 30일 뒤로 미룬다
+    func testSkippedItemsComeBackLater() async throws {
+        try await model.deskApprove(ids: [], later: ["a2", "a4"], ship: false)
+        let d = try XCTUnwrap(model.desk)
+        XCTAssertEqual(d.apps?.first?.items.map(\.id), ["a1"])
+        for id in ["a2", "a4"] {
+            let c = try XCTUnwrap(card(id, in: d))
+            XCTAssertEqual(c.status, "later")
+            XCTAssertEqual(c.until, DeskDates.later(days: 30))
+        }
+        XCTAssertEqual(d.counts.working, 0, "미루기만 했으면 처리를 시작하지 않는다")
     }
 
     /// 자동 기록은 확인할 것이 아니고, 실패한 처리는 답할 보고로 와서 '모두 닫기'로 닫힌다
@@ -390,6 +406,11 @@ final class DeskTests: DaemonCase {
             DeskCard(id: "1", product: "a"), DeskCard(id: "2"), DeskCard(id: "3", product: "b"), DeskCard(id: "4", product: "a"), DeskCard(id: "5"),
         ])
         XCTAssertEqual(groups.map { $0.cards.map(\.id) }, [["1", "4"], ["2"], ["3"], ["5"]])
-        XCTAssertTrue(DeskAppHead.message("Novel", 2).contains("한 번만 하고, 보고도 하나로"))
+        XCTAssertTrue(DeskAppCard.message("Novel", 2).contains("한 번만 하고, 보고도 하나로"))
+        XCTAssertTrue(DeskAppCard.message("Novel", 2, skipped: 1).hasSuffix("체크를 뺀 1건은 30일 뒤 다시 올라옵니다."))
+        // 체크를 빼면 합친 제안까지 미룬다
+        let app = DeskApp(product: "a", items: [.init(id: "1", also: ["4"]), .init(id: "6", also: ["7"])])
+        XCTAssertEqual(app.split(off: ["6"]).ids, ["1", "4"])
+        XCTAssertEqual(app.split(off: ["6"]).later, ["6", "7"])
     }
 }

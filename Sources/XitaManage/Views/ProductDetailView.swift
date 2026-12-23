@@ -328,16 +328,19 @@ struct ProductOverviewTab: View {
      * 영향 범위: 제품 화면 개요 탭. */
     @ViewBuilder private var productAdvice: some View {
         let d = model.desk
-        let list = ((d?.decide ?? []) + (d?.working ?? []) + (d?.reports ?? [])).compactMap(\.card).filter { $0.product == product.id }
-        XSection(title: "이 제품 제안", count: list.isEmpty ? nil : list.count) {
+        let decide = ((d?.decide ?? []) + (d?.backlog ?? [])).compactMap(\.card).filter { $0.product == product.id }
+        let list = ((d?.working ?? []) + (d?.reports ?? [])).compactMap(\.card).filter { $0.product == product.id }
+        let count = list.count + (decide.isEmpty ? 0 : 1)
+        XSection(title: "이 제품 제안", count: count == 0 ? nil : count) {
             AnalyzeButton(product: product.id)
         } content: {
-            if list.isEmpty {
+            if count == 0 {
                 XEmpty("이 제품에 대한 제안이 아직 없습니다 — 'AI 분석'으로 수익·기능·오류를 살펴봅니다", icon: "sparkles")
                     .padding(XUI.pad)
                     .xCardSurface()
             } else {
                 VStack(spacing: XUI.gap) {
+                    DeskDecideList(cards: decide)
                     ForEach(list) { c in DeskCardView(card: c, showProduct: false) }
                 }
             }

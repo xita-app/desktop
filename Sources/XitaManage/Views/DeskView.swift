@@ -221,7 +221,7 @@ struct DeskDecideTab: View {
                 DeskDecideList(cards: cards)
             }
             if !next.isEmpty {
-                DisclosureGroup("다음 제안 \(next.count)개 · 위에서 정하면 차례로 올라옵니다", isExpanded: $showNext) {
+                DisclosureGroup("다음 보고 \(DeskDecideGroup.make(next).count)개 · 위에서 정하면 차례로 올라옵니다", isExpanded: $showNext) {
                     LazyVStack(alignment: .leading, spacing: XUI.gap) {
                         DeskDecideList(cards: next)
                     }
@@ -432,62 +432,162 @@ struct DeskDecideGroup: Identifiable, Equatable {
  * 변경 후 정책: 같은 앱의 제안이 둘 이상이면 한데 모으고 머리에 '모두 승인'을 둔다. 처리·배포·보고는 앱마다 한 번이다.
  *   카드의 승인·나중에·삭제로 하나씩 정할 수도 있다.
  * 변경 이유: 여러 사항이면 묶어서 보고하고 한 번에 처리하게 (사용자 요청 2026-12-23). 웹 deskDecideList 와 같은 구성·문구.
- * 영향 범위: 보고함 결정할 것·다음 제안의 순서와 묶음 머리. */
+ * 영향 범위: 보고함 결정할 것·다음 제안의 순서와 묶음 머리.
+ *
+ * (변경, 2026-12-23) 앱마다 최종 보고 카드 하나
+ * 변경 전 정책: 앱 머리 아래에 제안 카드가 낱장으로 이어졌고, 조사원마다의 제안을 직접 견줘야 했다.
+ * 변경 후 정책: 정리 담당이 취합한 결론·설명과 효과순 항목을 카드 하나로 보인다. 항목의 체크를 빼면 이번에는 하지 않고 30일 뒤 다시
+ *   올라온다. 정리 담당이 뺀 것과 이유, 제안 원문은 접어 둔다. 최종 보고가 아직 없으면 항목만 묶어 보인다.
+ * 변경 이유: 취합한 최종 보고 하나를 보고 정하게 (사용자 요청 2026-12-23).
+ * 영향 범위: 보고함 결정할 것·다음 보고, 홈 요약, 제품 '이 제품 제안'. */
 struct DeskDecideList: View {
+    @EnvironmentObject private var model: AppModel
     let cards: [DeskCard]
 
     var body: some View {
         ForEach(DeskDecideGroup.make(cards)) { g in
-            if let p = g.product, g.cards.count > 1 { DeskAppHead(product: p, ids: g.cards.map(\.id)) }
-            ForEach(g.cards) { c in DeskCardView(card: c, phase: .decide) }
+            if let p = g.product {
+                DeskAppCard(app: report(p) ?? DeskApp(product: p, items: g.cards.map { .init(id: $0.id) }), cards: g.cards)
+            } else {
+                ForEach(g.cards) { c in DeskCardView(card: c, phase: .decide) }
+            }
         }
     }
+
+    private func report(_ product: String) -> DeskApp? { model.desk?.apps?.first { $0.product == product } }
 }
 
-struct DeskAppHead: View {
+struct DeskAppCard: View {
     @EnvironmentObject private var model: AppModel
-    let product: String
-    let ids: [String]
+    let app: DeskApp
+    let cards: [DeskCard]
+    /// 이번에는 뺀 항목
+    @State private var off: Set<String> = []
     @State private var confirm = false
+    @State private var confirmLocal = false
+    @State private var each = false
+    @State private var showDropped = false
     @State private var busy = false
     @State private var error: String?
 
-    private var name: String { model.item("products", product)?.name ?? product }
+    private struct Row: Identifiable {
+        var n: Int
+        var item: DeskApp.Item
+        var card: DeskCard
+        var id: String { item.id }
+    }
+
+    private var name: String { model.item("products", app.product)?.name ?? app.product }
+    private var rows: [Row] {
+        let found = app.items.compactMap { i in cards.first { $0.id == i.id }.map { (i, $0) } }
+        return found.enumerated().map { Row(n: $0.offset + 1, item: $0.element.0, card: $0.element.1) }
+    }
 
     /// 확인 문구 (웹과 같은 말)
-    static func message(_ name: String, _ count: Int) -> String {
+    static func message(_ name: String, _ count: Int, skipped: Int = 0) -> String {
         "\(name): 제안 \(count)건을 한 번에 처리합니다. 검증을 통과하면 커밋·푸시하고 스토어 문구 반영과 앱 프로덕션 배포(심사 제출)를 한 번만 하고, 보고도 하나로 옵니다. 아직 푸시하지 않은 이전 커밋도 함께 올라갑니다. 가격 변경과 돈 쓰는 광고는 하지 않고 초안만 만들어 묻습니다."
+            + (skipped > 0 ? " 체크를 뺀 \(skipped)건은 30일 뒤 다시 올라옵니다." : "")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let rows = rows
+        let picked = rows.filter { !off.contains($0.id) }.count
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(name).font(.headline)
-                Text("제안 \(ids.count)건").font(.caption).foregroundStyle(.secondary)
+                Button(name) { DeskNav.go(.product(app.product)) }.buttonStyle(.link)
+                Text("제안 \(rows.count)건").font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 8)
-                if busy { ProgressView().controlSize(.small) }
-                Button("모두 승인") { confirm = true }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(busy)
+                if let m = XUI.modified(app.at) { Text(m).font(.caption2).foregroundStyle(.tertiary) }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let h = app.headline, !h.isEmpty {
+                Text(h).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
+            if let s = app.summary, !s.isEmpty {
+                Text(s).font(.callout).foregroundStyle(.secondary).lineSpacing(XUI.lineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(rows) { row($0) }
+            details
+            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red) }
+            HStack(spacing: 8) {
+                Button("\(picked)건 승인") { confirm = true }.buttonStyle(.borderedProminent).disabled(picked == 0)
+                Button("작업만 하고 배포 안 함") { confirmLocal = true }.disabled(picked == 0)
+                Button("모두 나중에") { send(ids: [], later: app.split(off: []).ids, ship: false) }
+                    .help("지우지 않고 30일 뒤 다시 올립니다")
+                if busy { ProgressView().controlSize(.small) }
+            }
+            .controlSize(.small)
+            .disabled(busy)
         }
-        .padding(.top, 6)
-        .confirmationDialog("\(name) 제안을 모두 승인할까요?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("모두 승인하고 끝까지 실행") { approve() }
+        .padding(XUI.pad)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .xCardSurface()
+        .confirmationDialog("\(name) 제안 \(picked)건을 승인할까요?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("승인하고 끝까지 실행") { approve(ship: true) }
             Button("취소", role: .cancel) {}
         } message: {
-            Text(Self.message(name, ids.count))
+            Text(Self.message(name, picked, skipped: rows.count - picked))
+        }
+        .confirmationDialog("작업만 하고 배포는 하지 않을까요?", isPresented: $confirmLocal, titleVisibility: .visible) {
+            Button("작업만 하기") { approve(ship: false) }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text(DeskCardView.processMessage(name))
         }
     }
 
-    private func approve() {
+    @ViewBuilder private var details: some View {
+        DisclosureGroup("제안 원문 보기", isExpanded: $each) {
+            VStack(spacing: XUI.gap) {
+                ForEach(cards) { c in DeskCardView(card: c, phase: .decide, showProduct: false) }
+            }
+            .padding(.top, 8)
+        }
+        .font(.callout)
+        if let d = app.dropped, !d.isEmpty {
+            DisclosureGroup("정리하며 뺀 제안 \(d.count)건", isExpanded: $showDropped) {
+                ForEach(d) { x in
+                    Text("· \(x.title ?? x.id) — \(x.reason ?? "")").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.callout)
+        }
+    }
+
+    private func row(_ r: Row) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Toggle(r.card.title ?? "", isOn: Binding(get: { !off.contains(r.id) },
+                                                    set: { if $0 { off.remove(r.id) } else { off.insert(r.id) } }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("\(r.n). \(r.card.title ?? "")").font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    XPill(XUI.adviceKindLabel(r.card.kind), color: .accentColor, icon: XUI.adviceIcon(r.card.kind))
+                }
+                if let t = [r.item.note, r.card.why].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+                    Text(t).font(.caption).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                }
+                if let k = r.item.also?.count, k > 0 {
+                    Text("같은 제안 \(k)건을 합쳤습니다").font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .opacity(off.contains(r.id) ? 0.5 : 1)
+    }
+
+    private func approve(ship: Bool) {
+        let s = app.split(off: off)
+        send(ids: s.ids, later: s.later, ship: ship)
+    }
+
+    private func send(ids: [String], later: [String], ship: Bool) {
         busy = true
         error = nil
         Task {
             defer { busy = false }
-            do { try await model.deskApprove(ids: ids) } catch { self.error = AppModel.deskMessage(error) }
+            do { try await model.deskApprove(ids: ids, later: later, ship: ship) } catch { self.error = AppModel.deskMessage(error) }
         }
     }
 }
@@ -1148,7 +1248,7 @@ struct DeskSummaryCard: View {
     @AppStorage(DeskTab.storageKey) private var tabRaw = DeskTab.decide.rawValue
 
     var body: some View {
-        let top = Array((model.desk?.decide ?? []).compactMap(\.card).prefix(3))
+        let top = DeskDecideGroup.make((model.desk?.decide ?? []).compactMap(\.card)).prefix(3).flatMap(\.cards)
         XSection(title: "보고함", count: nil) {
             Button("보고함 열기") { open(.decide) }.buttonStyle(.link)
         } content: {
@@ -1164,7 +1264,7 @@ struct DeskSummaryCard: View {
                            : "지금 결정할 제안이 없습니다", icon: "sparkles")
                         .padding(XUI.pad).xCardSurface()
                 } else {
-                    ForEach(top) { c in DeskCardView(card: c, phase: .decide) }
+                    DeskDecideList(cards: top)
                 }
             }
         }

@@ -103,22 +103,30 @@ final class WebDeskTest: DaemonCase {
         let hash = await str(web, "location.hash")
         XCTAssertEqual(hash, "#/desk", "#/advice → #/desk")
 
-        // 결정할 것: 매출 효과순, 한 제품은 둘까지(나머지는 다음 제안). 탭 숫자 = 보이는 제안, 사이드바 배지 = 결정할 것 + 답할 보고(자동 기록 제외)
+        // 결정할 것: 앱마다 보고 하나(그 앱의 제안 전부), 제품 없는 제안은 한 장. 탭 숫자 = 정할 보고, 사이드바 배지 = 결정할 것 + 답할 보고(자동 기록 제외)
         let first = await str(web, """
             (() => { const ids = [...document.querySelectorAll('[data-desk-list="decide"] .desk-card')].map(c => c.dataset.card).join(',');
               const tab = (document.querySelector('[data-desk-tab="decide"]')?.textContent || '').match(/\\((\\d+)\\)/)?.[1] || '?';
               const badge = [...document.querySelectorAll('#nav .nav-item')].find(a => a.textContent.includes('보고함'))?.querySelector('.badge')?.textContent || '';
               const groups = document.querySelectorAll('.desk-group').length;
-              return [ids, tab === '3' ? 'tab ok' : 'tab ' + tab, badge === '3' ? 'badge ok' : 'badge ' + badge, groups === 0 ? 'no approvals' : 'groups ' + groups].join('|') })()
+              return [ids, tab === '2' ? 'tab ok' : 'tab ' + tab, badge === '2' ? 'badge ok' : 'badge ' + badge, groups === 0 ? 'no approvals' : 'groups ' + groups].join('|') })()
             """)
-        XCTAssertEqual(first, "a1,a2,a3|tab ok|badge ok|no approvals")
+        XCTAssertEqual(first, "a1,a2,a4,a3|tab ok|badge ok|no approvals")
         let next = await str(web, "[...document.querySelectorAll('[data-fold=\"backlog\"] .desk-card')].map(c => c.dataset.card).join(',')")
-        XCTAssertEqual(next, "a4", "다음 제안에 접혀 있다")
+        XCTAssertEqual(next, "", "한 앱의 제안은 다음 보고로 갈라지지 않는다")
         let approve = await str(web, "[...document.querySelectorAll('[data-card=\"a1\"] .desk-tools button')].map(b => b.textContent).join(',')")
         XCTAssertTrue(approve.contains("승인,작업만 하고 배포 안 함"), approve)
-        // 같은 앱의 제안이 둘이면 머리에 '모두 승인', 제품 없는 제안에는 없다
-        let heads = await str(web, "[...document.querySelectorAll('[data-desk-list=\"decide\"] .desk-app-head')].map(h => h.dataset.app + ':' + h.querySelector('[data-act=\"desk-approve-all\"]').dataset.ids).join('|')")
-        XCTAssertEqual(heads, "novel:a1,a2")
+        // 앱 보고 카드: 항목 셋이 켜져 있고, 하나를 빼면 승인 개수가 준다. 다시 그려도 뺀 것이 남는다
+        let app = "document.querySelector('[data-desk-list=\"decide\"] .desk-app[data-app=\"novel\"]')"
+        let button = "\(app).querySelector('[data-mode=\"ship\"]').textContent.trim()"
+        let before = await str(web, "[...\(app).querySelectorAll('[data-desk-pick]')].map(i => i.dataset.deskPick + i.checked).join(',') + '|' + \(button)")
+        XCTAssertEqual(before, "a1true,a2true,a4true|3건 승인")
+        _ = await js(web, "\(app).querySelector('[data-desk-pick=\"a2\"]').click()")
+        await wait(200)
+        let after = await str(web, "[...\(app).querySelectorAll('[data-desk-pick]')].map(i => i.dataset.deskPick + i.checked).join(',') + '|' + \(button)")
+        XCTAssertEqual(after, "a1true,a2false,a4true|2건 승인")
+        _ = await js(web, "\(app).querySelector('[data-desk-pick=\"a2\"]').click()")
+        await wait(200)
 
         // 삭제: 이유 없이 보내면 거절(빨간 글), 이유·메모를 넣으면 지난 것으로
         _ = await js(web, "document.querySelector('[data-act=\"desk-delete\"][data-id=\"a1\"]').click()")

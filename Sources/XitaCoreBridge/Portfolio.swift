@@ -866,6 +866,8 @@ public struct DeskOverview: Decodable, Sendable, Equatable {
     public var analysis: Analysis?
     /// 결정할 것에 아직 올리지 않은 제안 (매출 효과순)
     public var backlog: [DeskItem]?
+    /// 정리 담당이 앱마다 취합한 최종 보고
+    public var apps: [DeskApp]?
     /// 자동으로 처리한 기록. 확인을 요구하지 않고 숫자에도 세지 않는다
     public var log: [DeskItem]?
     /// 나간 제안의 앞뒤 수치
@@ -920,6 +922,49 @@ public struct DeskOverview: Decodable, Sendable, Equatable {
 
     /// 네 칸의 제안 카드 전부 (자동 정리 기록 제외)
     public var allCards: [DeskCard] { (decide + (backlog ?? []) + working + reports + past).compactMap(\.card) }
+}
+
+/// 앱 하나의 최종 보고: 결론·설명·효과순 항목과 정리 담당이 뺀 것. 결론이 없으면 묶기만 한 것이다
+public struct DeskApp: Decodable, Sendable, Equatable, Identifiable {
+    public var product: String
+    public var headline: String?
+    public var summary: String?
+    public var at: String?
+    public var items: [Item]
+    public var dropped: [Dropped]?
+    public var id: String { product }
+
+    public struct Item: Decodable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var note: String?
+        /// 같은 일이라 합친 제안. 함께 승인하고 함께 미룬다
+        public var also: [String]?
+
+        public init(id: String, note: String? = nil, also: [String]? = nil) {
+            self.id = id
+            self.note = note
+            self.also = also
+        }
+    }
+
+    public struct Dropped: Decodable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var title: String?
+        public var reason: String?
+    }
+
+    public init(product: String, items: [Item], headline: String? = nil, summary: String? = nil) {
+        self.product = product
+        self.items = items
+        self.headline = headline
+        self.summary = summary
+    }
+
+    /// 체크를 뺀 항목(off)을 가른다: (승인할 제안, 미룰 제안). 합친 제안도 따라간다
+    public func split(off: Set<String>) -> (ids: [String], later: [String]) {
+        func flat(_ list: [Item]) -> [String] { list.flatMap { [$0.id] + ($0.also ?? []) } }
+        return (flat(items.filter { !off.contains($0.id) }), flat(items.filter { off.contains($0.id) }))
+    }
 }
 
 /// 제안 성적표 한 줄: 나간 날 앞뒤 같은 기간의 수치. verdict: better · worse · same · unclear · measuring
@@ -1519,8 +1564,9 @@ public extension XitaBridge {
     }
 
     /// 여러 제안을 한 번에 승인한다 (같은 제품이면 처리·배포·보고도 한 번). 돌려준 값은 맡긴 뒤의 보고함
-    func deskApprove(ids: [String]) throws -> DeskOverview {
-        try fetch(DeskOverview.self, "POST", "/v1/desk/approve", body: ["ids": ids])
+    ///   `later` 는 이번에 뺀 제안(30일 뒤 다시), `ship` 이 거짓이면 작업만 하고 내보내지 않는다
+    func deskApprove(ids: [String], later: [String] = [], ship: Bool = true) throws -> DeskOverview {
+        try fetch(DeskOverview.self, "POST", "/v1/desk/approve", body: ["ids": ids, "later": later, "ship": ship])
     }
 
     /// 자동 정리 기록 확인. 돌려준 값은 확인 뒤의 보고함

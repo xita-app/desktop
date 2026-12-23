@@ -1504,9 +1504,9 @@ public extension AppModel {
     }
 
     /// 여러 제안을 한 번에 승인 (같은 제품이면 처리·배포·보고도 한 번)
-    func deskApprove(ids: [String]) async throws {
+    func deskApprove(ids: [String], later: [String] = [], ship: Bool = true) async throws {
         let bridge = XitaBridge()
-        let r = await Task.detached { Result { try bridge.deskApprove(ids: ids) } }.value
+        let r = await Task.detached { Result { try bridge.deskApprove(ids: ids, later: later, ship: ship) } }.value
         switch r {
         case let .success(d):
             desk = d
