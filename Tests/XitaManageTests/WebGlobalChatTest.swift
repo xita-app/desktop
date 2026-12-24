@@ -65,6 +65,8 @@ final class WebGlobalChatTest: DaemonCase {
         XCTAssertTrue(sideHidden, "사이드바 단추 숨김")
         let placeholder = await str(web, "document.querySelector('#main .ws-placeholder')?.textContent || ''")
         XCTAssertTrue(placeholder.contains("제품 전체를 관리하는 대화"), placeholder)
+        // 세션은 데몬에 먼저 생기고, 화면은 그 응답을 받은 뒤에 키를 적는다 — 적힐 때까지 기다렸다가 값을 본다
+        try await expectEventually(web, "!!sessionStorage.getItem('xita.chat.sid.global')", "탭 복원 키가 저장되지 않았다")
         let remembered = await str(web, "sessionStorage.getItem('xita.chat.sid.global') || ''")
         XCTAssertEqual(remembered, sid, "탭 복원 키(xita.chat.sid.global)")
 
