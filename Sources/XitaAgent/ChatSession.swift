@@ -125,7 +125,8 @@ public final class ChatSession: ObservableObject {
     private var turnTask: Task<Void, Never>?
     private var started = false
 
-    public static let efforts = ["none", "low", "medium", "high", "xhigh", "max", "ultra", "default"]
+    /// 채팅의 추론 목록 — 공용 목록 + 세션 기본으로 돌리는 `default` (2026-12-24, 목록은 한 곳에서만)
+    public static let efforts = ModelChoices.efforts + ["default"]
 
     private var quitObserver: NSObjectProtocol?
 

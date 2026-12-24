@@ -2796,33 +2796,27 @@ struct ComposerOptions: View {
             }
             .menuStyle(.borderlessButton).fixedSize()
             .help("도구 권한 (/mode)")
-            Menu {
-                ForEach(model.models, id: \.self) { m in
-                    Button { Task { await model.command("/models \(m)") } } label: {
-                        // 지금 모델에 체크 (목록은 provider/model)
-                        if m == "\(model.status.provider)/\(model.status.model)" || m == model.status.model {
-                            Label(m, systemImage: "checkmark")
-                        } else {
-                            Text(m)
-                        }
-                    }
-                }
-            } label: {
+            /* 공용 선택기로 교체 (변경, 2026-12-24)
+             * 변경 전 정책: 세션이 주는 `provider/model` 목록을 한 줄씩 평면 메뉴로 그렸다.
+             * 변경 후 정책: 공용 `ModelMenu`·`EffortMenu` 를 쓴다. 모델은 provider 별 하위 메뉴로 묶이고, 고르면 전처럼 `/models`·`/effort` 를 보낸다.
+             * 변경 이유: 모든 모델 선택 화면을 같은 선택기로 (소유자 요청 2026-12-24).
+             * 영향 범위: 에이전트 대화 창·제품 화면 채팅 입력창의 메뉴 모양. 보내는 명령은 같다. */
+            ModelMenu(
+                selection: Binding(
+                    get: { model.status.provider.isEmpty ? model.status.model : "\(model.status.provider)/\(model.status.model)" },
+                    set: { v in Task { await model.command("/models \(v)") } }),
+                groups: ModelGroup.grouped(model.models), defaultLabel: nil
+            ) { _ in
                 Label(model.status.model.isEmpty ? "모델 없음" : model.status.model, systemImage: "cpu")
             }
             .menuStyle(.borderlessButton).fixedSize()
             .help("모델 바꾸기 (/models)")
-            Menu {
-                ForEach(ChatSession.efforts, id: \.self) { e in
-                    Button { Task { await model.command("/effort \(e)") } } label: {
-                        if e == (model.status.effort.isEmpty ? "default" : model.status.effort) {
-                            Label(e, systemImage: "checkmark")
-                        } else {
-                            Text(e)
-                        }
-                    }
-                }
-            } label: {
+            EffortMenu(
+                selection: Binding(
+                    get: { model.status.effort.isEmpty ? "default" : model.status.effort },
+                    set: { v in Task { await model.command("/effort \(v)") } }),
+                efforts: ChatSession.efforts, defaultLabel: nil
+            ) { _ in
                 // 뇌 아이콘만으로 추론 강도다 ('effort' 글자 없이 값만)
                 Label(model.status.effort, systemImage: "brain")
                     .foregroundStyle(effortColor(model.status.effort))

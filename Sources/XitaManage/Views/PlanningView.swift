@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import XitaAgent
 import XitaCoreBridge
 
 /* 기획 위저드 (새, 2026-11-13)
@@ -34,8 +35,6 @@ struct PlanningListView: View {
     @State private var pickedAssets: Set<String> = []
     @State private var workdir = ""
 
-    static let efforts = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
-
     private var defaultModel: String {
         guard let p = providers.default?.provider, !p.isEmpty else { return "설정 없음" }
         return "\(p)/\(providers.default?.model ?? "")"
@@ -51,29 +50,14 @@ struct PlanningListView: View {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                         GridRow {
                             Text("모델").foregroundStyle(.secondary)
-                            Menu {
-                                Button("기본 모델 (\(defaultModel))") { modelSel = "" }
-                                Divider()
-                                ForEach(providers.providers.filter { !($0.models ?? []).isEmpty }) { p in
-                                    Menu(p.key == "missing" ? "\(p.id) (키 없음)" : p.id) {
-                                        ForEach(p.models ?? [], id: \.self) { m in
-                                            Button { modelSel = "\(p.id)/\(m)" } label: {
-                                                if modelSel == "\(p.id)/\(m)" { Label(m, systemImage: "checkmark") } else { Text(m) }
-                                            }
-                                        }
-                                    }
-                                }
-                            } label: { Text(modelSel.isEmpty ? "기본 모델 (\(defaultModel))" : modelSel).lineLimit(1) }
-                            .fixedSize()
+                            // 공용 선택기 (2026-12-24) — 모양·값은 전과 같다
+                            ModelMenu(selection: $modelSel, groups: providers.modelGroups, defaultLabel: "기본 모델 (\(defaultModel))")
+                                .fixedSize()
                         }
                         GridRow {
                             Text("추론").foregroundStyle(.secondary)
-                            Picker("", selection: $effort) {
-                                Text("기본").tag("")
-                                ForEach(Self.efforts, id: \.self) { Text($0).tag($0) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
+                            EffortMenu(selection: $effort)
+                                .fixedSize()
                         }
                         GridRow {
                             Text("가이드").foregroundStyle(.secondary)
@@ -314,6 +298,11 @@ struct PlanningDetailView: View {
         return "자동 선택"
     }
     private var curEffort: String { plan["effort"] as? String ?? "" }
+    /// 이 기획에 고른 모델 `provider/model` (안 골랐으면 빈 값 = 자동 선택)
+    private var planChoice: String {
+        let p = plan["provider"] as? String ?? "", m = plan["model"] as? String ?? ""
+        return p.isEmpty || m.isEmpty ? "" : "\(p)/\(m)"
+    }
 
     private var stageMessages: [[String: Any]] {
         let key = stages.indices.contains(stageIndex) ? stages[stageIndex]["key"] as? String ?? "" : ""
@@ -340,29 +329,22 @@ struct PlanningDetailView: View {
                 }
             }
             if drafting {
-                /* 진행 중 모델·추론 표시 + 변경 (새, 2026-11-27) — 다음 답부터 적용. 웹과 동일. */
-                Menu {
-                    Button("자동 선택") { setModel(prov: "", mod: "") }
-                    Divider()
-                    ForEach(providers.providers.filter { !($0.models ?? []).isEmpty }) { p in
-                        Menu(p.key == "missing" ? "\(p.id) (키 없음)" : p.id) {
-                            ForEach(p.models ?? [], id: \.self) { m in
-                                Button { setModel(prov: p.id, mod: m) } label: {
-                                    if curModel == "\(p.id)/\(m)" { Label(m, systemImage: "checkmark") } else { Text(m) }
-                                }
-                            }
-                        }
-                    }
-                } label: { Text("모델 \(curModel)").lineLimit(1) }
+                /* 진행 중 모델·추론 표시 + 변경 (새, 2026-11-27) — 다음 답부터 적용. 웹과 동일.
+                 * 공용 선택기로 교체 (변경, 2026-12-24): 메뉴는 공용 `ModelMenu`·`EffortMenu`, 고르면 전처럼 바로 보낸다.
+                 *   체크는 이 기획에 고른 모델에 붙는다(고른 것이 없으면 '자동 선택'). 머리 글자는 전처럼 실제 쓰는 모델. */
+                ModelMenu(
+                    selection: Binding(
+                        get: { planChoice },
+                        set: { v in
+                            let parts = v.split(separator: "/", maxSplits: 1).map(String.init)
+                            setModel(prov: parts.first ?? "", mod: parts.count > 1 ? parts[1] : "")
+                        }),
+                    groups: providers.modelGroups, defaultLabel: "자동 선택"
+                ) { _ in Text("모델 \(curModel)").lineLimit(1) }
                 .fixedSize()
-                Menu {
-                    Button("기본") { setEffort("") }
-                    ForEach(["none", "low", "medium", "high", "xhigh", "max", "ultra"], id: \.self) { e in
-                        Button { setEffort(e) } label: {
-                            if curEffort == e { Label(e, systemImage: "checkmark") } else { Text(e) }
-                        }
-                    }
-                } label: { Text(curEffort.isEmpty ? "추론 기본" : "추론 \(curEffort)") }
+                EffortMenu(selection: Binding(get: { curEffort }, set: { setEffort($0) })) {
+                    Text($0.isEmpty ? "추론 기본" : "추론 \($0)")
+                }
                 .fixedSize()
                 /* 확정 때 제품이 들어갈 그룹 선택 (새, 2026-11-27) — 기본 기타, 기존 그룹·새 그룹 */
                 Menu {

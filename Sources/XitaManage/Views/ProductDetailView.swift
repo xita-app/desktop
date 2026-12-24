@@ -23,7 +23,7 @@ struct ProductDetailView: View {
     @State private var showInfo = false
     @State private var confirmDelete = false
 
-    enum ProductTab: Hashable { case overview, work, release, records }
+    enum ProductTab: Hashable { case overview, work, release, marketing, records }
 
     private var m: ProductMetrics? { model.metrics(product.id) }
     private var card: PortfolioCard? { model.portfolioCard(product.id) }
@@ -154,6 +154,7 @@ struct ProductDetailView: View {
                     Text("개요").tag(ProductTab.overview)
                     Text("작업").tag(ProductTab.work)
                     Text("출시").tag(ProductTab.release)
+                    Text("마케팅").tag(ProductTab.marketing)
                     Text("기록").tag(ProductTab.records)
                 }
                 .pickerStyle(.segmented)
@@ -164,6 +165,7 @@ struct ProductDetailView: View {
                 case .overview: ProductOverviewTab(product: product, selection: $selection)
                 case .work: ProductWorkTab(product: product, selection: $selection)
                 case .release: ProductReleaseTab(product: product, selection: $selection)
+                case .marketing: ProductMarketingTab(product: product)
                 case .records: ProductRecordsTab(product: product, selection: $selection)
                 }
             }
@@ -1037,8 +1039,16 @@ struct ProductRecordsTab: View {
         }
     }
 
+    /* 마케팅 콘텐츠는 문서 목록에서 뺀다 (변경, 2026-12-24)
+     * 변경 전 정책: 제품에 붙은 artifact 는 모두 '문서·참조'에 보였다.
+     * 변경 후 정책: 마케팅 콘텐츠·브리프(kind marketing·marketing-brief)는 빼고 마케팅 탭에서 본다.
+     * 변경 이유: 콘텐츠가 쌓이면 문서 목록이 홍보 초안으로 가득 찬다.
+     * 영향 범위: 기록 탭 '문서·참조' 목록 표시만. */
     @ViewBuilder private var documents: some View {
-        let docs = model.items.filter { ["artifacts", "references"].contains($0.type) && $0.product == product.id }
+        let docs = model.items.filter {
+            ["artifacts", "references"].contains($0.type) && $0.product == product.id
+                && !["marketing", "marketing-brief"].contains($0.kind)
+        }
         if !docs.isEmpty {
             XCard("문서·참조") {
                 VStack(alignment: .leading, spacing: 8) {

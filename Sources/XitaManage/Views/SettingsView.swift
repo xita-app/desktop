@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import CoreText
+import XitaAgent
 import XitaCoreBridge
 
 /* 설정 화면 — 2026-10 화면 재정비
@@ -274,15 +275,14 @@ public struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 16)
-                Menu {
-                    ForEach(providers.providers.filter { !($0.models ?? []).isEmpty }) { p in
-                        Menu(p.id) {
-                            ForEach((p.models ?? []).filter { !fallbackChain.contains("\(p.id)/\($0)") }, id: \.self) { m in
-                                Button(p.key == "missing" ? "\(m) (키 없음)" : m) { saveFallback(fallbackChain + ["\(p.id)/\(m)"]) }
-                            }
-                        }
-                    }
-                } label: { Label("더하기", systemImage: "plus") }
+                // 공용 선택기 (2026-12-24) — 이미 순서에 든 모델은 빼고 보이고, 고르면 끝에 더한다
+                ModelMenu(
+                    selection: Binding(get: { "" }, set: { v in if !v.isEmpty { saveFallback(fallbackChain + [v]) } }),
+                    groups: providers.modelGroups.map { g in
+                        ModelGroup(id: g.id, models: g.models.filter { !fallbackChain.contains(g.value($0)) }, missingKey: g.missingKey)
+                    },
+                    defaultLabel: nil
+                ) { _ in Label("더하기", systemImage: "plus") }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
@@ -342,30 +342,25 @@ public struct SettingsView: View {
         return "\(p)/\(m)"
     }
 
-    /// provider 별로 묶은 모델 선택 메뉴
+    /* provider 별로 묶은 모델 선택 메뉴 — 공용 선택기로 교체 (변경, 2026-12-24)
+     * 변경 전 정책: 설정 화면 안에서만 쓰는 메뉴를 직접 그렸다(키 없음 표시 없음).
+     * 변경 후 정책: 공용 `ModelMenu` 를 쓴다. 인자·저장 동작(pick)은 그대로라 분석·기본·섹션별 세 칸이 함께 바뀐다.
+     * 변경 이유: 모든 모델 선택 화면을 같은 선택기로 (소유자 요청 2026-12-24).
+     * 영향 범위: 설정의 분석 모델·새 대화 기본 모델·섹션별 모델 메뉴 모양. 저장 값은 같다. */
     private func modelPicker(selection: String, allowDefault: Bool = true, follow: String? = nil, recommended: String? = nil,
                              pick: @escaping (String, String) -> Void) -> some View {
-        Menu {
-            if let r = recommended, let i = r.firstIndex(of: "/") {
-                Button("추천: \(r)") { pick(String(r[..<i]), String(r[r.index(after: i)...])) }
-            }
-            if allowDefault {
-                Button(follow.map { "\($0) 따라가기" } ?? "기본 모델 따라가기") { pick("", "") }
-                Divider()
-            }
-            ForEach(providers.providers.filter { !($0.models ?? []).isEmpty }) { p in
-                Menu(p.id) {
-                    ForEach(p.models ?? [], id: \.self) { m in
-                        Button { pick(p.id, m) } label: {
-                            if selection == "\(p.id)/\(m)" { Label(m, systemImage: "checkmark") } else { Text(m) }
-                        }
-                    }
-                }
-            }
-        } label: {
-            Text(selection.isEmpty ? (allowDefault ? (follow ?? "기본 모델 (\(defaultSelection))") : "선택") : selection)
-                .lineLimit(1)
-        }
+        let label = selection.isEmpty ? (allowDefault ? (follow ?? "기본 모델 (\(defaultSelection))") : "선택") : selection
+        return ModelMenu(
+            selection: Binding(
+                get: { selection },
+                set: { v in
+                    let parts = v.split(separator: "/", maxSplits: 1).map(String.init)
+                    pick(parts.first ?? "", parts.count > 1 ? parts[1] : "")
+                }),
+            groups: providers.modelGroups,
+            defaultLabel: allowDefault ? (follow.map { "\($0) 따라가기" } ?? "기본 모델 따라가기") : nil,
+            recommended: recommended
+        ) { _ in Text(label).lineLimit(1) }
         .menuStyle(.borderlessButton)
         .fixedSize()
     }
@@ -429,11 +424,9 @@ public struct SettingsView: View {
             }
             .opacity(on ? 1 : 0.5)
             if let efforts = sections.efforts {
-                Picker("\(s.label) 생각 깊이", selection: Binding(get: { s.effort ?? "" }, set: { saveSectionEffort(s.id, $0) })) {
-                    Text("생각 깊이: 기본").tag("")
-                    ForEach(efforts, id: \.self) { Text($0).tag($0) }
-                }
-                .labelsHidden()
+                EffortMenu(selection: Binding(get: { s.effort ?? "" }, set: { saveSectionEffort(s.id, $0) }), efforts: efforts,
+                           defaultLabel: "생각 깊이: 기본")
+                .help("\(s.label) 생각 깊이")
                 .fixedSize()
                 .opacity(on ? 1 : 0.5)
             }
@@ -515,33 +508,21 @@ public struct SettingsView: View {
                         }
                     }
                     Spacer(minLength: 16)
-                    Menu {
-                        if let r = a?.recommended { Button("추천: \(r)") { saveAside(["model": r]) } }
-                        Button("Aside 기본 모델") { saveAside(["model": ""]) }
-                        Divider()
-                        // 목록에 없는 값(직접 입력)이 저장돼 있으면 맨 위에 보인다
-                        if !model.isEmpty && !(a?.models ?? []).contains(model) {
-                            Label(model, systemImage: "checkmark")
-                        }
-                        ForEach(a?.models ?? [], id: \.self) { m in
-                            Button { saveAside(["model": m]) } label: {
-                                if model == m { Label(m, systemImage: "checkmark") } else { Text(m) }
-                            }
-                        }
-                        Divider()
-                        Button("직접 입력…") {
+                    /* 공용 선택기로 교체 (변경, 2026-12-24): Aside 모델은 xita connect 목록이 아니라 데몬이 주는 Aside 목록이라
+                     *   provider 없는 평면 묶음으로 넣는다. 추천·기본·목록 밖 값 표시·직접 입력은 공용 메뉴가 그대로 한다. */
+                    ModelMenu(
+                        selection: Binding(get: { model }, set: { saveAside(["model": $0]) }),
+                        groups: [ModelGroup(id: "", models: a?.models ?? [])],
+                        defaultLabel: "Aside 기본 모델", recommended: a?.recommended,
+                        onCustom: {
                             asideCustomText = (a?.models ?? []).contains(model) ? "" : model
                             asideCustom = true
                         }
-                    } label: {
-                        Text(model.isEmpty ? "Aside 기본 모델" : model).lineLimit(1)
-                    }
+                    ) { Text($0.isEmpty ? "Aside 기본 모델" : $0).lineLimit(1) }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    Picker("생각 깊이", selection: Binding(get: { a?.effort ?? "" }, set: { saveAside(["effort": $0]) })) {
-                        Text("Aside 기본").tag("")
-                        ForEach(a?.efforts ?? [], id: \.self) { Text($0).tag($0) }
-                    }
+                    EffortMenu(selection: Binding(get: { a?.effort ?? "" }, set: { saveAside(["effort": $0]) }), efforts: a?.efforts ?? [],
+                               defaultLabel: "Aside 기본") { Text("생각 깊이: \($0.isEmpty ? "Aside 기본" : $0)") }
                     .fixedSize()
                 }
             }

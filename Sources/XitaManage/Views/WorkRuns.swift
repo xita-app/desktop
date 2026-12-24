@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import SwiftTerm
+import XitaAgent
 import XitaCoreBridge
 
 /* 만드는 중 — 데몬이 띄운 작업 터미널 (새)
@@ -275,8 +276,6 @@ struct StartWorkSheet: View {
     @State private var effort = ""
     @State private var instruction = ""
 
-    static let efforts = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
@@ -291,19 +290,8 @@ struct StartWorkSheet: View {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("모델").foregroundStyle(.secondary)
-                    Menu {
-                        Button("기본 모델 (\(defaultModel))") { selection = "" }
-                        Divider()
-                        ForEach(providers.providers.filter { !($0.models ?? []).isEmpty }) { p in
-                            Menu(p.key == "missing" ? "\(p.id) (키 없음)" : p.id) {
-                                ForEach(p.models ?? [], id: \.self) { m in
-                                    Button { selection = "\(p.id)/\(m)" } label: {
-                                        if selection == "\(p.id)/\(m)" { Label(m, systemImage: "checkmark") } else { Text(m) }
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
+                    // 공용 선택기 (2026-12-24) — 메뉴는 공용, 라벨 폭 제한은 이 시트 그대로
+                    ModelMenu(selection: $selection, groups: providers.modelGroups, defaultLabel: "기본 모델 (\(defaultModel))") { _ in
                         /* 긴 모델 이름이 시트 폭을 밀지 않게 (변경, 2026-11-30)
                          * 변경 전 정책: 라벨이 `.lineLimit(1)` + `.fixedSize()` 라 이상적인 폭을 그대로 요구했다.
                          *   긴 provider/model id 에서 모델 칸이 시트 오른쪽 여백까지 늘어나 테두리·화살표가 잘렸다
@@ -319,12 +307,8 @@ struct StartWorkSheet: View {
                 }
                 GridRow {
                     Text("Effort").foregroundStyle(.secondary)
-                    Picker("", selection: $effort) {
-                        Text("기본").tag("")
-                        ForEach(Self.efforts, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
+                    EffortMenu(selection: $effort)
+                        .fixedSize()
                 }
                 if showInstruction {
                     GridRow(alignment: .top) {

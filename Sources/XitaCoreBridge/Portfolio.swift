@@ -27,6 +27,90 @@ public struct LibraryEntry: Decodable, Sendable, Equatable, Identifiable {
     public var file: String?
 }
 
+// ---- 마케팅 (`/v1/marketing/{product}`) ------------------------------------------
+
+/// 홍보 채널 하나 (고정 목록, 데몬이 준다)
+public struct MarketingChannel: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var label: String
+    public var hint: String
+}
+
+/// 콘텐츠 본문의 `## ` 구역 하나 — 화면은 구역마다 복사 단추를 단다
+public struct MarketingSection: Decodable, Sendable, Equatable {
+    public var title: String
+    public var text: String
+}
+
+/// 콘텐츠에 붙은 파일 (이미지·영상·자막). `url` 은 데몬 경로
+public struct MarketingFile: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    public var bytes: Int
+    public var mime: String
+    public var url: String
+}
+
+public struct MarketingItem: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var channel: String
+    public var channelLabel: String
+    /// DRAFT · USED · ARCHIVED
+    public var status: String
+    public var title: String
+    public var angle: String?
+    public var batch: String?
+    public var createdAt: String?
+    public var updatedAt: String?
+    public var usedAt: String?
+    public var body: String
+    public var sections: [MarketingSection]
+    public var files: [MarketingFile]
+}
+
+/// 만들기 한 번 (데몬 메모리, 재시작하면 사라진다)
+public struct MarketingRun: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var channels: [String]
+    public var count: Int
+    public var note: String
+    public var session: String?
+    /// 쓴 모델 `provider/model` (빈 값 = xita 기본). 옛 데몬은 없다
+    public var model: String?
+    /// 쓴 추론 (빈 값 = 기본). 옛 데몬은 없다
+    public var effort: String?
+    /// running · done · failed · stopped
+    public var state: String
+    public var startedAt: String?
+    public var finishedAt: String?
+    public var report: String
+}
+
+/// 만들기 모델 선택기의 기본값 — 설정 › 섹션별 모델의 '마케팅 콘텐츠' (빈 값 = xita 기본)과 고를 수 있는 추론
+public struct MarketingModel: Decodable, Sendable, Equatable {
+    public var section: String
+    public var value: String
+    public var effort: String
+    public var efforts: [String]
+}
+
+public struct MarketingBrief: Decodable, Sendable, Equatable {
+    public var body: String
+    public var updatedAt: String?
+}
+
+public struct MarketingView: Decodable, Sendable, Equatable {
+    public var product: String
+    public var name: String
+    public var hasRepo: Bool
+    public var channels: [MarketingChannel]
+    /// 옛 데몬은 없다
+    public var model: MarketingModel?
+    public var brief: MarketingBrief?
+    public var items: [MarketingItem]
+    public var runs: [MarketingRun]
+}
+
 public struct PortfolioOverview: Decodable, Sendable, Equatable {
     public var collectedAt: String?
     public var refreshing: Bool?
@@ -1593,6 +1677,71 @@ public extension XitaBridge {
      * 영향 범위: 그 기록 하나. 돌려준 값은 삭제 뒤의 보고함. */
     func deskDeleteRecord(key: String) throws -> DeskOverview {
         try fetch(DeskOverview.self, "POST", "/v1/desk/record/delete", body: ["key": key])
+    }
+
+    // ---- 마케팅 (`/v1/marketing/{product}`) --------------------------------------
+
+    /* 제품 마케팅 (새, 2026-12-24)
+     * 변경 전 정책: 없음.
+     * 변경 후 정책: 제품의 마케팅 화면이 쓰는 데몬 API — 목록(브리프·콘텐츠·만들기 진행), 만들기·멈추기, 브리프 저장,
+     *   콘텐츠 고치기·상태·삭제, 첨부 원본. 응답 모양은 xita 웹과 같다 (docs/PORTFOLIO.md › 마케팅).
+     * 변경 이유: 채널을 고르면 콘텐츠가 만들어지고 제품 안에서 관리되게 (소유자 요청 2026-12-24).
+     * 영향 범위: 새 메서드만. 만들기는 데몬이 무인 세션을 여는 일이라 기다림을 넉넉히(60초) 둔다. */
+    func marketing(_ product: String) throws -> MarketingView {
+        try fetch(MarketingView.self, "GET", "/v1/marketing/\(Self.escapePath(product))")
+    }
+
+    /// 콘텐츠 만들기 시작 — 채널 id 들, 채널마다 개수(1~3), 요청 글(선택), 모델 `provider/model`·추론(빈 값 = 섹션 설정 → 기본)
+    func generateMarketing(_ product: String, channels: [String], count: Int, note: String, model: String = "", effort: String = "") throws -> MarketingRun {
+        try fetch(
+            MarketingRun.self, "POST", "/v1/marketing/\(Self.escapePath(product))/generate", key: "run",
+            body: ["channels": channels, "count": count, "note": note, "model": model, "effort": effort], timeout: 60)
+    }
+
+    func cancelMarketingRun(_ product: String, run: String) throws {
+        _ = try call("POST", "/v1/marketing/\(Self.escapePath(product))/runs/\(Self.escapePath(run))/cancel")
+    }
+
+    func saveMarketingBrief(_ product: String, body: String) throws -> MarketingView {
+        try fetch(MarketingView.self, "PUT", "/v1/marketing/\(Self.escapePath(product))/brief", body: ["body": body])
+    }
+
+    /// 콘텐츠 고치기 — 준 칸만 바꾼다 (status: DRAFT · USED · ARCHIVED)
+    func editMarketingItem(_ product: String, id: String, title: String? = nil, body: String? = nil, status: String? = nil) throws -> MarketingItem {
+        var b: [String: Any] = [:]
+        if let title { b["title"] = title }
+        if let body { b["body"] = body }
+        if let status { b["status"] = status }
+        return try fetch(
+            MarketingItem.self, "PUT", "/v1/marketing/\(Self.escapePath(product))/items/\(Self.escapePath(id))", key: "item", body: b)
+    }
+
+    /// 콘텐츠 삭제 — 첨부 파일도 함께 지운다
+    func deleteMarketingItem(_ product: String, id: String) throws {
+        _ = try call("POST", "/v1/marketing/\(Self.escapePath(product))/items/\(Self.escapePath(id))/delete")
+    }
+
+    /// 첨부 원본 — 응답의 `url`(데몬 경로)을 토큰을 붙여 받는다
+    func marketingFileData(_ path: String) throws -> Data {
+        guard var comps = URLComponents(url: Self.base.appendingPathComponent(""), resolvingAgainstBaseURL: true) else {
+            throw XitaBridgeError.invalidResponse
+        }
+        comps.percentEncodedPath = path.split(separator: "/", omittingEmptySubsequences: false)
+            .map { Self.escapePath(String($0)) }.joined(separator: "/")
+        guard let url = comps.url else { throw XitaBridgeError.invalidResponse }
+        var req = URLRequest(url: url, timeoutInterval: 120)
+        if let token = Self.token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: (Data?, URLResponse?, Error?)
+        URLSession.shared.dataTask(with: req) { d, r, e in
+            result = (d, r, e)
+            done.signal()
+        }.resume()
+        done.wait()
+        if let e = result.2 { throw XitaBridgeError.daemon(e.localizedDescription) }
+        let code = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw XitaBridgeError.daemon("HTTP \(code)") }
+        return result.0 ?? Data()
     }
 
     private static func escapePath(_ s: String) -> String {

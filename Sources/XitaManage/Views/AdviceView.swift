@@ -1,4 +1,5 @@
 import SwiftUI
+import XitaAgent
 import XitaCoreBridge
 
 /* 제안 화면 조각 (변경 — 화면 자체는 보고함 DeskView 로 바뀌었다)
@@ -15,16 +16,22 @@ struct AdviceModelMenu: View {
     @State private var providers = ProviderList()
     @State private var adviceModel: (String, String)?
 
+    /* 공용 선택기로 교체 (변경, 2026-12-24)
+     * 변경 전 정책: 이 자리에서 provider 별 메뉴를 직접 그렸다(체크·키 없음 표시 없음).
+     * 변경 후 정책: 공용 `ModelMenu` 를 쓴다. 기본 줄은 두지 않고(전처럼), 고르면 바로 설정에 저장한다.
+     * 변경 이유: 모든 모델 선택 화면을 같은 선택기로 (소유자 요청 2026-12-24).
+     * 영향 범위: 보고함 머리의 분석 모델 메뉴 모양. 저장 값(advice_provider/model)은 같다. */
+    private var selection: Binding<String> {
+        Binding(
+            get: { adviceModel.map { "\($0.0)/\($0.1)" } ?? "" },
+            set: { v in
+                let parts = v.split(separator: "/", maxSplits: 1).map(String.init)
+                if parts.count == 2 { setAdviceModel(parts[0], parts[1]) }
+            })
+    }
+
     var body: some View {
-        Menu {
-            ForEach(providers.providers.filter { !($0.models ?? []).isEmpty }) { p in
-                Menu(p.id) {
-                    ForEach(p.models ?? [], id: \.self) { m in
-                        Button(m) { setAdviceModel(p.id, m) }
-                    }
-                }
-            }
-        } label: {
+        ModelMenu(selection: selection, groups: providers.modelGroups, defaultLabel: nil) { _ in
             Label(currentModel, systemImage: "cpu")
         }
         .menuStyle(.borderlessButton)
