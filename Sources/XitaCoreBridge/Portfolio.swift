@@ -960,8 +960,8 @@ public struct DeskApp: Decodable, Sendable, Equatable, Identifiable {
         self.summary = summary
     }
 
-    /// 체크를 뺀 항목(off)을 가른다: (승인할 제안, 미룰 제안). 합친 제안도 따라간다
-    public func split(off: Set<String>) -> (ids: [String], later: [String]) {
+    /// 체크를 뺀 항목(off)을 가른다: (승인할 제안, 뺀 제안). 합친 제안도 따라간다
+    public func split(off: Set<String>) -> (ids: [String], skipped: [String]) {
         func flat(_ list: [Item]) -> [String] { list.flatMap { [$0.id] + ($0.also ?? []) } }
         return (flat(items.filter { !off.contains($0.id) }), flat(items.filter { off.contains($0.id) }))
     }
@@ -1564,9 +1564,9 @@ public extension XitaBridge {
     }
 
     /// 여러 제안을 한 번에 승인한다 (같은 제품이면 처리·배포·보고도 한 번). 돌려준 값은 맡긴 뒤의 보고함
-    ///   `later` 는 이번에 뺀 제안(30일 뒤 다시), `ship` 이 거짓이면 작업만 하고 내보내지 않는다
-    func deskApprove(ids: [String], later: [String] = [], ship: Bool = true) throws -> DeskOverview {
-        try fetch(DeskOverview.self, "POST", "/v1/desk/approve", body: ["ids": ids, "later": later, "ship": ship])
+    ///   `later` 는 미룰 제안(30일 뒤 다시), `drop` 은 체크를 뺀 제안(폐기), `ship` 이 거짓이면 작업만 하고 내보내지 않는다
+    func deskApprove(ids: [String], later: [String] = [], drop: [String] = [], ship: Bool = true) throws -> DeskOverview {
+        try fetch(DeskOverview.self, "POST", "/v1/desk/approve", body: ["ids": ids, "later": later, "drop": drop, "ship": ship])
     }
 
     /// 자동 정리 기록 확인. 돌려준 값은 확인 뒤의 보고함

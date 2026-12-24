@@ -187,7 +187,18 @@ final class DeskTests: DaemonCase {
         XCTAssertEqual(d.decide.compactMap(\.card).map(\.id), ["a4"], "남은 결정할 것")
     }
 
-    /// 앱 보고에서 뺀 항목은 지우지 않고 30일 뒤로 미룬다
+    /// 앱 보고에서 체크를 뺀 항목은 폐기한다 (승인한 것만 처리)
+    func testUncheckedItemsAreDropped() async throws {
+        try await model.deskApprove(ids: [], drop: ["a2", "a4"], ship: false)
+        let d = try XCTUnwrap(model.desk)
+        XCTAssertEqual(d.apps?.first?.items.map(\.id), ["a1"])
+        for id in ["a2", "a4"] {
+            XCTAssertEqual(card(id, in: d)?.status, "deleted")
+        }
+        XCTAssertEqual(d.counts.working, 0, "지우기만 했으면 처리를 시작하지 않는다")
+    }
+
+    /// '모두 나중에'는 지우지 않고 30일 뒤로 미룬다
     func testSkippedItemsComeBackLater() async throws {
         try await model.deskApprove(ids: [], later: ["a2", "a4"], ship: false)
         let d = try XCTUnwrap(model.desk)
@@ -407,10 +418,11 @@ final class DeskTests: DaemonCase {
         ])
         XCTAssertEqual(groups.map { $0.cards.map(\.id) }, [["1", "4"], ["2"], ["3"], ["5"]])
         XCTAssertTrue(DeskAppCard.message("Novel", 2).contains("한 번만 하고, 보고도 하나로"))
-        XCTAssertTrue(DeskAppCard.message("Novel", 2, skipped: 1).hasSuffix("체크를 뺀 1건은 30일 뒤 다시 올라옵니다."))
-        // 체크를 빼면 합친 제안까지 미룬다
+        XCTAssertTrue(DeskAppCard.message("Novel", 2, skipped: 1).hasSuffix("체크를 뺀 1건은 폐기합니다."))
+        XCTAssertEqual(DeskAppCard.skippedNote(0), "")
+        // 체크를 빼면 합친 제안까지 뺀다
         let app = DeskApp(product: "a", items: [.init(id: "1", also: ["4"]), .init(id: "6", also: ["7"])])
         XCTAssertEqual(app.split(off: ["6"]).ids, ["1", "4"])
-        XCTAssertEqual(app.split(off: ["6"]).later, ["6", "7"])
+        XCTAssertEqual(app.split(off: ["6"]).skipped, ["6", "7"])
     }
 }

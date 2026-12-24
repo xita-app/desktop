@@ -439,7 +439,13 @@ struct DeskDecideGroup: Identifiable, Equatable {
  * 변경 후 정책: 정리 담당이 취합한 결론·설명과 효과순 항목을 카드 하나로 보인다. 항목의 체크를 빼면 이번에는 하지 않고 30일 뒤 다시
  *   올라온다. 정리 담당이 뺀 것과 이유, 제안 원문은 접어 둔다. 최종 보고가 아직 없으면 항목만 묶어 보인다.
  * 변경 이유: 취합한 최종 보고 하나를 보고 정하게 (사용자 요청 2026-12-23).
- * 영향 범위: 보고함 결정할 것·다음 보고, 홈 요약, 제품 '이 제품 제안'. */
+ * 영향 범위: 보고함 결정할 것·다음 보고, 홈 요약, 제품 '이 제품 제안'.
+ *
+ * (변경, 2026-12-24) 체크를 뺀 항목은 폐기
+ * 변경 전 정책: 승인·작업만 할 때 체크를 뺀 항목은 30일 뒤 다시 올라왔다(later).
+ * 변경 후 정책: 체크를 뺀 항목은 폐기한다(drop). '모두 나중에'만 30일 뒤로 미룬다. 확인 창에 폐기 건수를 알린다.
+ * 변경 이유: 고른 것만 처리하고 고르지 않은 것은 버린다 (사용자 요청 2026-12-24). 웹 deskApproveAll 과 같다.
+ * 영향 범위: 앱 보고 카드의 승인·작업만 단추. */
 struct DeskDecideList: View {
     @EnvironmentObject private var model: AppModel
     let cards: [DeskCard]
@@ -486,7 +492,12 @@ struct DeskAppCard: View {
     /// 확인 문구 (웹과 같은 말)
     static func message(_ name: String, _ count: Int, skipped: Int = 0) -> String {
         "\(name): 제안 \(count)건을 한 번에 처리합니다. 검증을 통과하면 커밋·푸시하고 스토어 문구 반영과 앱 프로덕션 배포(심사 제출)를 한 번만 하고, 보고도 하나로 옵니다. 아직 푸시하지 않은 이전 커밋도 함께 올라갑니다. 가격 변경과 돈 쓰는 광고는 하지 않고 초안만 만들어 묻습니다."
-            + (skipped > 0 ? " 체크를 뺀 \(skipped)건은 30일 뒤 다시 올라옵니다." : "")
+            + skippedNote(skipped)
+    }
+
+    /// 체크를 뺀 항목 안내 (웹과 같은 말)
+    static func skippedNote(_ skipped: Int) -> String {
+        skipped > 0 ? " 체크를 뺀 \(skipped)건은 폐기합니다." : ""
     }
 
     var body: some View {
@@ -512,7 +523,7 @@ struct DeskAppCard: View {
             HStack(spacing: 8) {
                 Button("\(picked)건 승인") { confirm = true }.buttonStyle(.borderedProminent).disabled(picked == 0)
                 Button("작업만 하고 배포 안 함") { confirmLocal = true }.disabled(picked == 0)
-                Button("모두 나중에") { send(ids: [], later: app.split(off: []).ids, ship: false) }
+                Button("모두 나중에") { send(ids: [], later: app.split(off: []).ids, drop: [], ship: false) }
                     .help("지우지 않고 30일 뒤 다시 올립니다")
                 if busy { ProgressView().controlSize(.small) }
             }
@@ -532,7 +543,7 @@ struct DeskAppCard: View {
             Button("작업만 하기") { approve(ship: false) }
             Button("취소", role: .cancel) {}
         } message: {
-            Text(DeskCardView.processMessage(name))
+            Text(DeskCardView.processMessage(name) + Self.skippedNote(rows.count - picked))
         }
     }
 
@@ -579,15 +590,15 @@ struct DeskAppCard: View {
 
     private func approve(ship: Bool) {
         let s = app.split(off: off)
-        send(ids: s.ids, later: s.later, ship: ship)
+        send(ids: s.ids, later: [], drop: s.skipped, ship: ship)
     }
 
-    private func send(ids: [String], later: [String], ship: Bool) {
+    private func send(ids: [String], later: [String], drop: [String], ship: Bool) {
         busy = true
         error = nil
         Task {
             defer { busy = false }
-            do { try await model.deskApprove(ids: ids, later: later, ship: ship) } catch { self.error = AppModel.deskMessage(error) }
+            do { try await model.deskApprove(ids: ids, later: later, drop: drop, ship: ship) } catch { self.error = AppModel.deskMessage(error) }
         }
     }
 }
