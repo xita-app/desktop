@@ -31,6 +31,8 @@ struct DocsView: View {
     @State private var assetImage: NSImage?
     @State private var deletingAsset: LibraryEntry?
     @State private var busy = false
+    /// 수정 중인 가이드 문서 (본문까지 읽은 것) — 시트로 연다 (새, 2026-12-23)
+    @State private var editingGuide: PortfolioDoc?
 
     private static let kindLabels = [
         "runbook": "운영 문서", "playbook": "플레이북", "policy": "정책", "reference": "참고", "design-system": "디자인 시스템",
@@ -60,6 +62,8 @@ struct DocsView: View {
                             DocListRow(doc: d).tag(d.id)
                                 .contextMenu {
                                     Button("열기") { selected = d.id }
+                                    // 가이드는 이름·본문을 고칠 수 있다 (새, 2026-12-23) — 목록 행에는 본문이 없어 읽어서 연다
+                                    if d.kind == "guide" { Button("수정…") { editGuide(d) } }
                                     Divider()
                                     Button("삭제…", role: .destructive) { deleting = d }
                                 }
@@ -139,6 +143,20 @@ struct DocsView: View {
         } message: { _ in
             Text("문서 파일이 삭제됩니다.")
         }
+        /* 가이드 수정 시트 (새, 2026-12-23)
+         * 변경 전 정책: 가이드는 파일로 올리기만 했고 이름·본문을 고칠 수 없었다 — 바꾸려면 지우고 다시 올려야 했다.
+         * 변경 후 정책: 가이드 문서의 '수정…' 단추나 목록 우클릭으로 이름·본문을 고쳐 저장한다. 같은 가이드 문서(id)를 고친다.
+         * 변경 이유: 등록해 둔 가이드의 내용·오타를 고칠 수 있게 (소유자 요청 2026-12-23).
+         * 영향 범위: 가이드 문서 하나. 다른 종류의 문서·에셋은 그대로다. */
+        .sheet(item: $editingGuide) { g in
+            GuideEditSheet(guide: g) { e in
+                model.notice = AppModel.Notice(text: "'\(e.name)' 가이드를 고쳤습니다", target: nil)
+                Task {
+                    await loadList()
+                    await loadDoc()
+                }
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -192,6 +210,11 @@ struct DocsView: View {
                         if let m = XUI.modifiedLabel(opened.updatedAt) {
                             Text(m).font(.caption).foregroundStyle(.secondary)
                                 .help(XUI.stamp(opened.updatedAt).map { "마지막 수정 \($0)" } ?? "")
+                        }
+                        Spacer()
+                        // 가이드는 이름·본문을 고칠 수 있다 (새, 2026-12-23)
+                        if opened.kind == "guide" {
+                            Button("수정…") { editingGuide = opened }.controlSize(.small)
                         }
                     }
                 }
@@ -289,6 +312,20 @@ struct DocsView: View {
         Task {
             let r = await Task.detached { Result { try XitaBridge().assetData(a.id) } }.value
             if case let .success(data) = r, openedAsset?.id == a.id { assetImage = NSImage(data: data) }
+        }
+    }
+
+    /// 가이드 수정 시트를 연다 (새, 2026-12-23) — 목록 행에는 본문이 없어 데몬에서 본문까지 읽어 연다 (빈 본문으로 덮어쓰지 않게)
+    private func editGuide(_ d: PortfolioDoc) {
+        if d.body != nil {
+            editingGuide = d
+            return
+        }
+        Task {
+            switch await Task.detached(operation: { Result { try XitaBridge().portfolioDoc(d.id) } }).value {
+            case let .success(full): editingGuide = full
+            case let .failure(e): error = "가이드를 읽지 못했습니다 — \(e)"
+            }
         }
     }
 
@@ -419,5 +456,72 @@ private struct AssetListRow: View {
         }
         .padding(.vertical, 3)
         .help(asset.name)
+    }
+}
+
+/// 가이드 수정 시트 — 이름과 본문을 고쳐 저장하면 같은 가이드 문서를 고친다 (새, 2026-12-23)
+private struct GuideEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let guide: PortfolioDoc
+    let onSaved: (LibraryEntry) -> Void
+    @State private var name: String
+    @State private var bodyText: String
+    @State private var error: String?
+    @State private var saving = false
+
+    init(guide: PortfolioDoc, onSaved: @escaping (LibraryEntry) -> Void) {
+        self.guide = guide
+        self.onSaved = onSaved
+        _name = State(initialValue: guide.name)
+        _bodyText = State(initialValue: guide.body ?? "")
+    }
+
+    private var canSave: Bool {
+        !saving
+            && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("가이드 수정").font(.headline)
+            TextField("이름", text: $name).textFieldStyle(.roundedBorder)
+            Text("본문 (마크다운)").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $bodyText)
+                .font(.body.monospaced())
+                .frame(minHeight: 320)
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(.separator))
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Text("저장하면 이 가이드를 고칩니다 — 기획에 걸어 둔 가이드도 그대로 이어집니다")
+                    .font(.caption).foregroundStyle(.tertiary)
+                Spacer()
+                Button("취소") { dismiss() }
+                Button("저장") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
+            }
+        }
+        .padding(18)
+        .frame(minWidth: 600, minHeight: 480)
+    }
+
+    private func save() {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                let g = try await Task.detached { try XitaBridge().updateGuide(id: guide.id, name: n, body: b) }.value
+                onSaved(g)
+                dismiss()
+            } catch {
+                self.error = "가이드를 고치지 못했습니다 — \(error.localizedDescription)"
+            }
+        }
     }
 }

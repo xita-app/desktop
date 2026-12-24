@@ -1496,6 +1496,13 @@ public extension XitaBridge {
         try fetch(LibraryEntry.self, "POST", "/v1/portfolio/guides", key: "guide", body: ["name": name, "body": body])
     }
 
+    /// 가이드 수정 (새, 2026-12-23) — 같은 가이드 문서의 이름·본문을 바꾼다 (id 는 그대로라 기획이 고른 가이드가 이어진다)
+    func updateGuide(id: String, name: String, body: String) throws -> LibraryEntry {
+        try fetch(
+            LibraryEntry.self, "POST", "/v1/portfolio/guides/\(Self.escapePath(id))", key: "guide",
+            body: ["name": name, "body": body])
+    }
+
     /// 에셋 올리기 — 파일 이름과 `data:<종류>;base64,…`
     func uploadAsset(name: String, dataURL: String) throws -> LibraryEntry {
         try fetch(LibraryEntry.self, "POST", "/v1/portfolio/assets", key: "asset", body: ["name": name, "data_url": dataURL], timeout: 60)

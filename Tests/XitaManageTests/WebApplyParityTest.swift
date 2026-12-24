@@ -211,4 +211,54 @@ final class WebApplyParityTest: DaemonCase {
         let errs = await str(web, "(window.__errs || []).join(' | ')")
         XCTAssertTrue(errs.isEmpty, "화면 오류 없음: \(errs)")
     }
+
+    /* 에셋 삭제 단추·가이드 수정 (새, 2026-12-23)
+     * 변경 전 정책: 에셋은 우클릭 메뉴로만 지울 수 있었고, 가이드는 올리기만 하고 고칠 수 없었다.
+     * 변경 후 정책: 에셋 카드에 삭제 단추가 보이고, 가이드 문서 머리의 '가이드 수정' 단추로 이름·본문을 고쳐 같은 문서에 저장한다.
+     * 변경 이유: 올린 에셋을 눈에 보이는 단추로 지우고, 등록한 가이드를 고칠 수 있게 (소유자 요청 2026-12-23).
+     * 영향 범위: xita 웹 문서 화면. 데몬 경로는 `/v1/portfolio/assets/{id}/delete`·`/v1/portfolio/guides/{id}`. */
+    func testAssetDeleteButtonAndGuideEdit() async throws {
+        try AppModel(workspaceDir: dir).bootstrapDemo()
+        let g = try XitaBridge().call("POST", "/v1/portfolio/guides", body: ["name": "게임 가이드", "body": "# 옛 지침"])
+        guard let gid = (g["guide"] as? [String: Any])?["id"] as? String else { return XCTFail("가이드 id 없음: \(g)") }
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        let a = try XitaBridge().call("POST", "/v1/portfolio/assets", body: ["name": "참고.png", "data_url": png])
+        guard let aid = (a["asset"] as? [String: Any])?["id"] as? String else { return XCTFail("에셋 id 없음: \(a)") }
+
+        let web = try await open()
+        await go(web, "#/docs")
+        let del = await js(web, "!!document.querySelector('#main .asset[data-id=\"\(aid)\"] [data-act=\"asset-delete\"]')") as? Bool ?? false
+        XCTAssertTrue(del, "에셋 카드에 삭제 단추가 보인다")
+        _ = await js(web, "document.querySelector('#main .asset[data-id=\"\(aid)\"] [data-act=\"asset-delete\"]').click()")
+        await wait(1200)
+        let left = try XitaBridge().call("GET", "/v1/portfolio/assets")
+        let ids = (left["assets"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        XCTAssertFalse(ids.contains(aid), "단추로 에셋을 지웠다 (파일·문서 모두)")
+        let cardLeft = await js(web, "!!document.querySelector('#main .asset[data-id=\"\(aid)\"]')") as? Bool ?? true
+        XCTAssertFalse(cardLeft, "화면에서도 카드가 사라졌다")
+
+        await go(web, "#/docs/\(gid)")
+        let editBtn = await str(web, "document.querySelector('#main [data-act=\"guide-edit\"]')?.textContent || ''")
+        XCTAssertTrue(editBtn.contains("가이드 수정"), "가이드 문서에 수정 단추: \(editBtn)")
+        _ = await js(web, "document.querySelector('#main [data-act=\"guide-edit\"]').click()")
+        try await expectEventually(web, "!!document.querySelector('#modal form[data-act=\"guide-save\"]')", "가이드 수정 창")
+        let filledName = await str(web, "document.querySelector('#modal [name=\"name\"]').value")
+        let filledBody = await str(web, "document.querySelector('#modal [name=\"body\"]').value").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(filledName, "게임 가이드", "지금 이름이 채워져 열린다")
+        XCTAssertEqual(filledBody, "# 옛 지침", "지금 본문이 채워져 열린다")
+        _ = await js(web, """
+        (() => { const f = document.querySelector('#modal form[data-act="guide-save"]');
+          f.elements.name.value = '앱 가이드'; f.elements.body.value = '# 새 지침';
+          f.querySelector('button.primary').click(); return 1 })()
+        """)
+        try await expectEventually(web, "(document.querySelector('#main h1')?.textContent || '') === '앱 가이드'", "고친 이름으로 다시 그려진다")
+        let doc = try XitaBridge().call("GET", "/v1/portfolio/docs/\(gid)")
+        let body = ((doc["doc"] as? [String: Any])?["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(body, "# 새 지침", "같은 가이드 문서의 본문이 바뀌었다")
+        let guides = try XitaBridge().call("GET", "/v1/portfolio/guides")
+        let names = (guides["guides"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertEqual(names, ["앱 가이드"], "새 가이드가 생기지 않고 그 가이드가 고쳐졌다 (id 하나)")
+        let errs = await str(web, "(window.__errs || []).join(' | ')")
+        XCTAssertTrue(errs.isEmpty, "화면 오류 없음: \(errs)")
+    }
 }
