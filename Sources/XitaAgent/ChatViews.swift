@@ -519,18 +519,26 @@ struct ApprovalChoice: Identifiable, Equatable {
     /// 심각한 작업 재확인인가 (데몬이 요약 앞에 '⚠ 다시 확인' 을 붙인다)
     static func isSevere(_ summary: String) -> Bool { summary.hasPrefix("⚠ 다시 확인") }
 
+    /// 처음 보는 주소로 보내는 작업인가 — 한 번 허용하면 다시 묻지 않게 3번부터 고른다
+    static func isNewHost(_ summary: String) -> Bool { summary.hasPrefix("⚠ 처음 보는 주소") }
+
+    /// 카드에 붙일 경고 표시 (보통 작업은 없음)
+    static func flag(_ summary: String) -> String? {
+        isSevere(summary) ? "다시 확인" : isNewHost(summary) ? "처음 보는 주소" : nil
+    }
+
     /// 이 요청에 보일 선택지 (심각한 작업은 '앞으로 항상'을 숨긴다)
     static func choices(for summary: String) -> [ApprovalChoice] {
         let severe = isSevere(summary)
         return all.filter { !(severe && $0.number == 3) }
     }
 
-    /// 심각한 작업 요약을 (판정 이유·왜 줄, 나머지 명령 요약)으로 나눈다. 아니면 머리 없이 그대로
+    /// 다시 묻는 작업의 요약을 (판정 이유·왜·감지 줄, 나머지 명령 요약)으로 나눈다. 아니면 머리 없이 그대로
     static func split(_ summary: String) -> (head: [String], body: String) {
-        guard isSevere(summary) else { return ([], summary) }
+        guard flag(summary) != nil else { return ([], summary) }
         var lines = summary.components(separatedBy: "\n")
         var head = [lines.removeFirst()]
-        if let why = lines.first, why.hasPrefix("왜:") { head.append(lines.removeFirst()) }
+        while let l = lines.first, l.hasPrefix("왜:") || l.hasPrefix("감지:") { head.append(lines.removeFirst()) }
         return (head, lines.joined(separator: "\n"))
     }
 
@@ -617,23 +625,30 @@ struct ApprovalCard: View {
     @EnvironmentObject var model: ChatSession
     let approval: Approval
     let more: Int
-    @State private var picker = ApprovalPicker()
+    @State private var picker: ApprovalPicker
     /// 5번 메모 칸의 글 (nil = 목록을 고르는 중)
     @State private var note: String?
+
+    init(approval: Approval, more: Int) {
+        self.approval = approval
+        self.more = more
+        _picker = State(initialValue: ApprovalPicker(pick: ApprovalChoice.isNewHost(approval.summary) ? 3 : 1))
+    }
 
     var body: some View {
         let severe = ApprovalChoice.isSevere(approval.summary)
         let parts = ApprovalChoice.split(approval.summary)
-        let tone: Color = severe ? .orange : .accentColor
+        let flag = ApprovalChoice.flag(approval.summary)
+        let tone: Color = flag != nil ? .orange : .accentColor
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: severe ? "exclamationmark.triangle.fill" : "checkmark.shield")
+                Image(systemName: flag != nil ? "exclamationmark.triangle.fill" : "checkmark.shield")
                     .foregroundStyle(tone)
                 Text("\(approval.name) 실행을 허용할까요?")
                     .font(.headline)
                     .lineLimit(2)
-                if severe {
-                    Text("다시 확인")
+                if let flag {
+                    Text(flag)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.orange)
                         .padding(.horizontal, 6)
@@ -645,7 +660,7 @@ struct ApprovalCard: View {
                     Text("+\(more) 대기").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            // 심각한 작업: 판정 이유(⚠ 다시 확인: …)와 왜: 줄을 명령 요약보다 위에
+            // 다시 묻는 작업: 판정 이유(⚠ …)와 왜:·감지: 줄을 명령 요약보다 위에
             if !parts.head.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(parts.head.enumerated()), id: \.offset) { i, line in

@@ -476,6 +476,12 @@ final class ChatInputTests: XCTestCase {
         XCTAssertEqual(parts.head, ["⚠ 다시 확인: git 강제 push", "왜: rebase 한 브랜치를 올린다"])
         XCTAssertEqual(parts.body, "$ git push -f")
         XCTAssertEqual(ApprovalChoice.split("$ ls").head, [])
+        // 처음 보는 주소: 다섯 가지를 다 고를 수 있고 감지 이유가 머리에 온다
+        let host = "⚠ 처음 보는 주소: a.example — 토큰으로 외부 주소 호출\n왜: 확인\n감지: 변수 $T → 요청 헤더\n$ curl a.example"
+        XCTAssertEqual(ApprovalChoice.choices(for: host).map(\.number), [1, 2, 3, 4, 5])
+        XCTAssertEqual(ApprovalChoice.split(host).head.count, 3)
+        XCTAssertEqual(ApprovalChoice.split(host).body, "$ curl a.example")
+        XCTAssertEqual([host, severe, "$ ls"].map(ApprovalChoice.flag), ["처음 보는 주소", "다시 확인", nil])
         var p = ApprovalPicker()
         let numbers = [1, 2, 4, 5]
         XCTAssertEqual(p.press(.up, among: numbers), .move)

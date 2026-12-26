@@ -61,7 +61,7 @@ final class WebChatKeysTest: DaemonCase {
               ['watch/turn', { input: '지난 말', images: 1 }],
               ['approval/request', { id: 'c1', name: 'shell', summary: '$ cargo test' }],
               ['approval/request', { id: 'c2', name: 'shell', summary: '⚠ 다시 확인: 변경을 버리는 git 명령\n왜: 되돌린다\n$ git reset --hard' }],
-              ['approval/request', { id: 'c3', name: 'shell', summary: '$ rm x' }],
+              ['approval/request', { id: 'c3', name: 'shell', summary: '⚠ 처음 보는 주소: a.example — 토큰으로 외부 주소 호출\n왜: 확인\n감지: 변수 $T → 요청 헤더\n$ rm x' }],
               ['approval/request', { id: 'c4', name: 'shell', summary: '$ echo hi' }],
               ['approval/request', { id: 'c5', name: 'shell', summary: '⚠ 다시 확인: git 강제 push\n왜: rebase\n$ git push -f' }],
             ].map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('') }
@@ -110,7 +110,14 @@ final class WebChatKeysTest: DaemonCase {
         sent = await str(web, "JSON.stringify(window.__sent.slice(-1))")
         XCTAssertEqual(sent, #"[{"id":"c2","decision":"allow"}]"#)
 
-        // c3: 보내기 실패 → 카드 유지 + 오류, 다시 Esc → 거절
+        // c3 (처음 보는 주소): 감지 이유가 위에, 다섯 가지를 다 고를 수 있고 3번(앞으로 항상)부터
+        let newHost = await str(web, """
+            (() => { const b = document.querySelector('.ws-approval');
+              return [b.classList.contains('severe'), b.querySelector('.ap-flag')?.textContent, [...b.querySelectorAll('.ap-opt')].map(o => o.dataset.apPick).join(''),
+                b.querySelector('.ap-opt.on')?.dataset.apPick, [...b.querySelectorAll('.ap-why')].pop()?.textContent].join(' / ') })()
+            """)
+        XCTAssertEqual(newHost, "true / 처음 보는 주소 / 12345 / 3 / 감지: 변수 $T → 요청 헤더")
+        // 보내기 실패 → 카드 유지 + 오류, 다시 Esc → 거절
         _ = await js(web, "window.__fail = true")
         await press(web, "1")
         let failed = await str(web, "[document.querySelector('.ap-body')?.textContent, document.querySelector('.ap-err')?.textContent || 'no error'].join(' / ')")
