@@ -275,9 +275,12 @@ final class WebParityTest: DaemonCase {
         let web = await openWeb()
         // 채팅 열기 응답에 코드블록이 있는 답을 싣는다
         _ = await js(web, """
-        window.__stubs['/v1/sessions'] = { id: 's-copy', view: { status: {}, models: [], transcript: [
+        const __view = { status: {}, models: [], transcript: [
           { kind: 'user', text: '코드 줘' },
-          { kind: 'assistant', text: '여기 있습니다\\n```js\\nconst a = 1\\n```' } ] } };
+          { kind: 'assistant', text: '여기 있습니다\\n```js\\nconst a = 1\\n```' } ] };
+        // 지켜보기가 다시 붙으면 `/view` 로 대화를 다시 읽는다. 앞에 둔 스텁이 먼저 맞는다
+        window.__stubs['/v1/sessions/s-copy/view'] = __view;
+        window.__stubs['/v1/sessions'] = { id: 's-copy', view: __view };
         Object.defineProperty(navigator, 'clipboard', { get: () => undefined, configurable: true });
         window.__copied = null;
         const __origExec = document.execCommand.bind(document);

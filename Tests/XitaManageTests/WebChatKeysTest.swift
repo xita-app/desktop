@@ -65,6 +65,8 @@ final class WebChatKeysTest: DaemonCase {
               ['approval/request', { id: 'c4', name: 'shell', summary: '$ echo hi' }],
               ['approval/request', { id: 'c5', name: 'shell', summary: '⚠ 다시 확인: git 강제 push\n왜: rebase\n$ git push -f' }],
             ].map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('') }
+            // 지켜보기가 다시 붙으면 `/view` 로 대화를 다시 읽는다: 데몬 기록에도 같은 말이 있는 것으로 둔다
+            window.__stubs['/view'] = { status: {}, models: [], transcript: [{ kind: 'user', text: '지난 말\n[그림 1장]' }] }
             location.hash = '#/p/demo/chat'
             """#)
         // 카드가 입력창 자리에 뜰 때까지 기다린다 (고정 2.5초 대체 — 부하 시 렌더가 늦어도 통과)
