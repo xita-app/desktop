@@ -63,7 +63,8 @@ gh release download "$CORE_TAG" --repo xita-app/core --pattern 'xita-macos-arm64
 (cd "$CORE" && shasum -a 256 -c xita-macos-arm64.tar.gz.sha256 >/dev/null && tar -xzf xita-macos-arm64.tar.gz)
 echo "› core $CORE_TAG"
 
-swift test
+# 같은 소스가 이미 통과했으면 건너뛴다 (2026-12-28, test.sh 주석)
+scripts/test.sh
 XITA_RELEASE="$RELEASE" XITA_CORE_RELEASE="${CORE_TAG#v}" XITA_CORE_BIN="$CORE" scripts/bundle.sh
 SIG="$(codesign -dvv dist/Xita.app 2>&1)"
 [[ "$SIG" == *"Authority=$IDENTITY"* ]] || die "서명 확인 실패"
