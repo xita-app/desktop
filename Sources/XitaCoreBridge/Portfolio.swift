@@ -1129,6 +1129,8 @@ public struct DeskCard: Decodable, Sendable, Equatable, Identifiable {
     /// 기대 효과와 볼 지표 (성장 제안)
     public var expected: String?
     public var metric: String?
+    /// 새 제품 제안의 상세 내용 전문 (markdown). 없거나 옛 데몬이면 nil
+    public var detail: String?
     public var status: String
     /// 논의·처리 세션 id
     public var session: String?

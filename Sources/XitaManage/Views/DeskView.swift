@@ -801,6 +801,16 @@ struct DeskCardView: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(expanded ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            /* 새 제품 제안의 상세 내용 (새, 2026-12-28)
+             * 변경 전 정책: '자세히'를 눌러도 짧게 자른 근거만 다 보였다. 우리 각도·수익 모델·출처는 메모함에 가야 볼 수 있었다.
+             * 변경 후 정책: 상세(`detail`)가 있으면 펼쳤을 때 전문을 마크다운으로 보인다.
+             * 변경 이유: 새 제품 제안의 내용을 다 읽고 정하게 (사용자 요청 2026-12-28).
+             * 영향 범위: 보고함 결정할 것·지난 것의 제품 없는 제안 카드. 웹 deskCard 와 같은 내용. */
+            if expanded, members.isEmpty, let detail = card.detail, !detail.isEmpty {
+                MarkdownView(text: detail)
+                    .padding(12)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
             if stage == .past, !(card.note ?? "").isEmpty {
                 Text("메모: \(card.note ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -858,7 +868,7 @@ struct DeskCardView: View {
         switch stage {
         case .reported: return !(card.report?.text ?? "").isEmpty
         case .working: return false
-        case .decide, .past: return (card.why ?? "").count > 60 || (card.action ?? "").count > 40 || (stage == .past && !(card.action ?? "").isEmpty)
+        case .decide, .past: return !(card.detail ?? "").isEmpty || (card.why ?? "").count > 60 || (card.action ?? "").count > 40 || (stage == .past && !(card.action ?? "").isEmpty)
         }
     }
 
