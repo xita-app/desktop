@@ -580,6 +580,8 @@ public struct SectionModels: Decodable, Sendable, Equatable {
         public var enabled: Bool?
         /// 생각 깊이. 비면 마지막에 쓴 값
         public var effort: String?
+        /// 모델을 안 골랐을 때의 말. 있으면 자동 조사와 상관없이 도는 섹션이다 (검수)
+        public var follow: String?
     }
 
     /// 섹션에 고를 수 있는 생각 깊이 (옛 데몬은 nil — 칸을 숨긴다)
@@ -880,6 +882,35 @@ public struct AutopilotLog: Decodable, Sendable, Equatable {
     public init() {}
 }
 
+/// 아직 합치지 않은 분리 폴더 (`/v1/worktrees`)
+public struct Worktree: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String?
+    public var product: String?
+    public var branch: String
+    /// 합칠 원래 브랜치
+    public var into: String
+    public var commits: Int?
+    /// 커밋하지 않은 파일 수
+    public var dirty: Int?
+    /// 마지막 합치기가 멈춘 이유
+    public var error: String?
+    public var merging: Bool?
+    public var working: Bool?
+
+    public var name: String { title.flatMap { $0.isEmpty ? nil : $0 } ?? id }
+    public var busy: Bool { merging == true || working == true }
+    public var empty: Bool { (commits ?? 0) == 0 && (dirty ?? 0) == 0 }
+    /// 지금 상태 글자 (xita 웹과 같은 말)
+    public var stateLabel: String {
+        if merging == true { return "검증하고 합치는 중…" }
+        if working == true { return "작업 중 · 끝나면 합칠 수 있습니다" }
+        if empty { return "바뀐 것 없음" }
+        return [(commits ?? 0) > 0 ? "커밋 \(commits ?? 0)개" : nil, (dirty ?? 0) > 0 ? "커밋 전 파일 \(dirty ?? 0)개" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 /// 데몬이 PTY 로 띄운 할 일 작업 실행 (`/v1/runs`)
 public struct WorkRun: Decodable, Sendable, Equatable, Identifiable {
     public var id: String
@@ -900,6 +931,8 @@ public struct WorkRun: Decodable, Sendable, Equatable, Identifiable {
     public var exitCode: Int?
     /// 받은 신호. 정상 종료면 nil
     public var exitSignal: Int?
+    /// 다른 작업이 폴더를 쓰고 있어 분리 폴더에서 하는 실행 (옛 데몬은 주지 않는다)
+    public var split: Bool?
 
     public var running: Bool { exited != true }
 
@@ -1444,6 +1477,20 @@ public extension XitaBridge {
 
     func closeRun(_ id: String) throws {
         try call("POST", "/v1/runs/\(id)/close", body: [String: String]())
+    }
+
+    /// 합치지 않은 분리 폴더 목록
+    func worktrees() throws -> [Worktree] {
+        try fetch([Worktree].self, "GET", "/v1/worktrees", key: "worktrees")
+    }
+
+    /// 합치기를 시작한다. 데몬이 뒤에서 커밋·검증하고, 끝나면 목록에서 사라지거나 `error` 가 남는다
+    func mergeWorktree(_ id: String) throws {
+        try call("POST", "/v1/worktrees/\(id)/merge", body: [String: String]())
+    }
+
+    func discardWorktree(_ id: String) throws {
+        try call("POST", "/v1/worktrees/\(id)/discard", body: [String: String]())
     }
 
     /// 모델 대체 순서 저장. `nil` 은 config.toml 값으로 되돌리기, 빈 목록은 끄기

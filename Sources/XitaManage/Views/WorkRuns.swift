@@ -20,6 +20,8 @@ final class RunStore: ObservableObject {
     /// 제품 → 보고 있는 할 일 id
     @Published var focus: [String: String] = [:]
     @Published var error: String?
+    /// 합치지 않은 분리 폴더 (옛 데몬이면 비어 있다)
+    @Published var worktrees: [Worktree] = []
     private var views: [String: DaemonTerminal] = [:]
 
     private init() {
@@ -42,6 +44,19 @@ final class RunStore: ObservableObject {
         case let .failure(e):
             error = "작업 터미널 목록을 읽지 못했습니다 — 데몬이 최신인지 확인하세요 (\(e))"
         }
+        let list = await Task.detached(operation: { (try? bridge.worktrees()) ?? [] }).value
+        if list != worktrees { worktrees = list }
+    }
+
+    /// 합치기·버리기. 실패하면 이유를 돌려준다
+    func act(on w: Worktree, merge: Bool) async -> String? {
+        let bridge = XitaBridge()
+        let r = await Task.detached(operation: {
+            Result { try merge ? bridge.mergeWorktree(w.id) : bridge.discardWorktree(w.id) }
+        }).value
+        await refresh()
+        if case let .failure(e) = r { return "\(merge ? "합치지" : "버리지") 못했습니다 — \(e.localizedDescription)" }
+        return nil
     }
 
     func run(for change: String) -> WorkRun? { runs.first { $0.change == change } }
@@ -459,6 +474,82 @@ struct ProductWorkPane: View {
     }
 }
 
+// ---- 합칠 작업 ----------------------------------------------------------------------
+
+/* 합칠 작업 (새, 2026-12-28)
+ * 변경 전 정책: 같은 저장소에서 작업이 돌면 새 작업은 시작하지 못했다.
+ * 변경 후 정책: 겹치면 데몬이 분리 폴더에서 시작한다. 그 변경을 원래 브랜치에 넣는 '합치기'와 '버리기'를 작업 보드 위에 둔다.
+ *   합치기는 데몬이 뒤에서 커밋·검증까지 하고, 멈추면 이유가 줄에 남는다. 둘 다 확인받는다.
+ * 변경 이유: 합치기는 사람이 누를 때만 한다 (사용자 결정 2026-12-28).
+ * 영향 범위: 작업 보드 위의 묶음 하나. 분리 폴더가 없으면 보이지 않는다. xita 웹 작업 보드와 같은 문구를 쓴다. */
+struct WorktreesCard: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var store = RunStore.shared
+    /// 비면 모든 제품
+    let product: String
+    @State private var merging: Worktree?
+    @State private var discarding: Worktree?
+
+    var body: some View {
+        let list = store.worktrees.filter { product.isEmpty || $0.product == product }
+        if !list.isEmpty {
+            XCard("합칠 작업 \(list.count)") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("분리 폴더에서 한 일은 합쳐야 원래 폴더에 들어갑니다").font(.caption).foregroundStyle(.secondary)
+                    ForEach(list) { w in row(w) }
+                }
+            }
+            .confirmationDialog(
+                merging.map { "'\($0.name)' 을 \($0.into) 에 합칠까요?" } ?? "",
+                isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } }),
+                titleVisibility: .visible, presenting: merging
+            ) { w in
+                Button("합치기") { act(w, merge: true) }
+                Button("취소", role: .cancel) {}
+            } message: { _ in
+                Text("커밋하지 않은 변경은 함께 커밋하고, 검증이 통과하면 올립니다.")
+            }
+            .confirmationDialog(
+                discarding.map { "'\($0.name)' 의 분리 폴더를 버릴까요?" } ?? "",
+                isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+                titleVisibility: .visible, presenting: discarding
+            ) { w in
+                Button("버리기", role: .destructive) { act(w, merge: false) }
+                Button("취소", role: .cancel) {}
+            } message: { _ in
+                Text("합치지 않은 변경과 커밋이 모두 사라집니다.")
+            }
+        }
+    }
+
+    private func row(_ w: Worktree) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(w.name).font(.callout.weight(.medium)).lineLimit(1)
+                Text([w.product.map { model.item("products", $0)?.name ?? $0 }, w.stateLabel, "\(w.branch) → \(w.into)"]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                if let e = w.error, !e.isEmpty {
+                    Text("합치지 못했습니다: \(e)").font(.caption).foregroundStyle(.red)
+                        .lineLimit(4).fixedSize(horizontal: false, vertical: true).help(e)
+                }
+            }
+            Spacer(minLength: 8)
+            if w.merging == true { ProgressView().controlSize(.small) }
+            Button("합치기") { merging = w }
+                .buttonStyle(.borderedProminent).controlSize(.small).disabled(w.busy || w.empty)
+            Button("버리기", role: .destructive) { discarding = w }
+                .controlSize(.small).disabled(w.busy)
+        }
+    }
+
+    private func act(_ w: Worktree, merge: Bool) {
+        Task {
+            if let e = await store.act(on: w, merge: merge) { model.lastError = e }
+        }
+    }
+}
+
 // ---- 작업 보드 ----------------------------------------------------------------------
 
 /* 작업 보드 (새)
@@ -506,6 +597,7 @@ struct WorkBoardView: View {
                 .frame(width: 200)
             }
             if let e = store.error { ErrorBanner(text: e) }
+            WorktreesCard(product: productFilter)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: XUI.gap) {
                     ForEach(columns, id: \.0) { status, title, color in
@@ -581,6 +673,10 @@ struct WorkBoardView: View {
                         Label(attention, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption2)
                             .foregroundStyle(c.fields["run_attention"] == "failed" ? SwiftUI.Color.red : SwiftUI.Color.orange)
+                    }
+                    if run?.split == true {
+                        Text("분리 폴더").font(.caption2).foregroundStyle(.secondary)
+                            .help("다른 작업이 폴더를 쓰고 있어 따로 만든 폴더에서 합니다. 끝나면 위에서 합칩니다")
                     }
                     if let run {
                         Label(run.running ? "실행 중" : run.endLabel, systemImage: run.running ? "terminal.fill" : run.failed ? "xmark.octagon" : run.interrupted ? "stop.circle" : "terminal")

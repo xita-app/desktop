@@ -183,6 +183,29 @@ final class PortfolioTests: XCTestCase {
         XCTAssertNil(list.last?.change)
     }
 
+    /// 분리 폴더의 상태 글자와 버튼 조건, 검수 섹션의 말 (데몬 `/v1/worktrees`·`/v1/portfolio/models` 계약, 2026-12-28)
+    func testWorktreesAndReviewSectionDecode() throws {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        let json = """
+        [{"id":"a","title":"새 기능","product":"app","branch":"xita/a","into":"main","path":"/x","created_ms":1,"commits":2,"dirty":1,"error":"","merging":false,"working":false},
+         {"id":"b","title":"","branch":"xita/b","into":"main","commits":0,"dirty":0,"merging":false,"working":false},
+         {"id":"c","branch":"xita/c","into":"main","commits":1,"dirty":0,"merging":true,"working":true}]
+        """
+        let list = try d.decode([Worktree].self, from: Data(json.utf8))
+        XCTAssertEqual(list.map(\.stateLabel), ["커밋 2개 · 커밋 전 파일 1개", "바뀐 것 없음", "검증하고 합치는 중…"])
+        XCTAssertEqual(list.map(\.name), ["새 기능", "b", "c"])
+        XCTAssertEqual(list.map { $0.busy || $0.empty }, [false, true, true], "합치기 버튼이 꺼지는 조건")
+        let sections = """
+        {"sections":[{"id":"review","label":"검수","follow":"자동 (만든 모델과 다른 계열)"},{"id":"judge","label":"정리","follow":null}]}
+        """
+        let s = try d.decode(SectionModels.self, from: Data(sections.utf8)).sections
+        XCTAssertEqual(s.map(\.follow), ["자동 (만든 모델과 다른 계열)", nil])
+        // 옛 데몬의 실행 줄에는 split 이 없다
+        let old = try d.decode([WorkRun].self, from: Data(#"[{"id":"r1","change":"c"}]"#.utf8))
+        XCTAssertNil(old[0].split)
+    }
+
     /// 작업 실행이 실패로 끝났음을 화면이 구분한다 (데몬 `/v1/runs` 계약)
     func testWorkRunTellsFailureFromCompletion() throws {
         let json = #"""

@@ -347,9 +347,10 @@ public struct SettingsView: View {
      * 변경 후 정책: 공용 `ModelMenu` 를 쓴다. 인자·저장 동작(pick)은 그대로라 분석·기본·섹션별 세 칸이 함께 바뀐다.
      * 변경 이유: 모든 모델 선택 화면을 같은 선택기로 (소유자 요청 2026-12-24).
      * 영향 범위: 설정의 분석 모델·새 대화 기본 모델·섹션별 모델 메뉴 모양. 저장 값은 같다. */
-    private func modelPicker(selection: String, allowDefault: Bool = true, follow: String? = nil, recommended: String? = nil,
-                             pick: @escaping (String, String) -> Void) -> some View {
-        let label = selection.isEmpty ? (allowDefault ? (follow ?? "기본 모델 (\(defaultSelection))") : "선택") : selection
+    /// `unset` 은 안 골랐을 때의 말 전체 (있으면 `follow` 대신 그대로 보인다)
+    private func modelPicker(selection: String, allowDefault: Bool = true, follow: String? = nil, unset: String? = nil,
+                             recommended: String? = nil, pick: @escaping (String, String) -> Void) -> some View {
+        let label = selection.isEmpty ? (allowDefault ? (unset ?? follow ?? "기본 모델 (\(defaultSelection))") : "선택") : selection
         return ModelMenu(
             selection: Binding(
                 get: { selection },
@@ -358,7 +359,7 @@ public struct SettingsView: View {
                     pick(parts.first ?? "", parts.count > 1 ? parts[1] : "")
                 }),
             groups: providers.modelGroups,
-            defaultLabel: allowDefault ? (follow.map { "\($0) 따라가기" } ?? "기본 모델 따라가기") : nil,
+            defaultLabel: allowDefault ? (unset ?? follow.map { "\($0) 따라가기" } ?? "기본 모델 따라가기") : nil,
             recommended: recommended
         ) { _ in Text(label).lineLimit(1) }
         .menuStyle(.borderlessButton)
@@ -410,7 +411,9 @@ public struct SettingsView: View {
 
     private func sectionRow(_ s: SectionModels.Section, auto: Bool) -> some View {
         let canToggle = s.toggle == true
-        let on = s.enabled != false && (auto || !canToggle)
+        // follow 가 있는 섹션(검수)은 자동 조사와 상관없이 돈다 (2026-12-28, xita 웹과 같다)
+        let free = auto || s.follow != nil
+        let on = s.enabled != false && (free || !canToggle)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.label).font(.callout.weight(.medium))
@@ -419,7 +422,7 @@ public struct SettingsView: View {
             }
             .opacity(on ? 1 : 0.5)
             Spacer(minLength: 16)
-            modelPicker(selection: s.value ?? "", follow: "분석 모델", recommended: s.recommended) { p, m in
+            modelPicker(selection: s.value ?? "", follow: "분석 모델", unset: s.follow, recommended: s.recommended) { p, m in
                 saveSection(s.id, p.isEmpty ? "" : "\(p)/\(m)")
             }
             .opacity(on ? 1 : 0.5)
@@ -434,7 +437,7 @@ public struct SettingsView: View {
                 Toggle(s.label, isOn: Binding(get: { s.enabled != false }, set: { setSectionOn(s.id, $0) }))
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .disabled(!auto)
+                    .disabled(!free)
             } else {
                 // 스위치 자리를 비워 모델 메뉴 줄을 맞춘다
                 Toggle("", isOn: .constant(true)).labelsHidden().toggleStyle(.switch).hidden()
