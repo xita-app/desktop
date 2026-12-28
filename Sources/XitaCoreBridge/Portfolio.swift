@@ -578,8 +578,10 @@ public struct SectionModels: Decodable, Sendable, Equatable {
         public var toggle: Bool?
         /// 이 섹션을 돌리나 (nil = 켬)
         public var enabled: Bool?
-        /// 생각 깊이. 비면 마지막에 쓴 값
+        /// 생각 깊이. 비면 섹션 기본값
         public var effort: String?
+        /// 안 정했을 때 쓰는 섹션 기본 생각 깊이 (옛 데몬은 nil)
+        public var defaultEffort: String?
         /// 모델을 안 골랐을 때의 말. 있으면 자동 조사와 상관없이 도는 섹션이다 (검수)
         public var follow: String?
     }
@@ -1503,7 +1505,7 @@ public extension XitaBridge {
         try call("PUT", "/v1/portfolio/models", body: ["section": section, "value": value])
     }
 
-    /// 섹션 생각 깊이. 빈 값은 마지막에 쓴 값
+    /// 섹션 생각 깊이. 빈 값은 섹션 기본값
     func setSectionEffort(_ section: String, _ effort: String) throws {
         try call("PUT", "/v1/portfolio/models", body: ["section": section, "effort": effort])
     }

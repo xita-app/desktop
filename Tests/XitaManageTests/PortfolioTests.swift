@@ -197,9 +197,10 @@ final class PortfolioTests: XCTestCase {
         XCTAssertEqual(list.map(\.name), ["새 기능", "b", "c"])
         XCTAssertEqual(list.map { $0.busy || $0.empty }, [false, true, true], "합치기 버튼이 꺼지는 조건")
         let sections = """
-        {"sections":[{"id":"review","label":"검수","follow":"자동 (만든 모델과 다른 계열)"},{"id":"judge","label":"정리","follow":null}]}
+        {"sections":[{"id":"review","label":"검수","follow":"자동 (만든 모델과 다른 계열)"},{"id":"judge","label":"정리","follow":null,"effort":"","default_effort":"low"}]}
         """
         let s = try d.decode(SectionModels.self, from: Data(sections.utf8)).sections
+        XCTAssertEqual(s.map(\.defaultEffort), [nil, "low"], "옛 데몬은 섹션 기본 생각 깊이를 주지 않는다")
         XCTAssertEqual(s.map(\.follow), ["자동 (만든 모델과 다른 계열)", nil])
         // 옛 데몬의 실행 줄에는 split 이 없다
         let old = try d.decode([WorkRun].self, from: Data(#"[{"id":"r1","change":"c"}]"#.utf8))

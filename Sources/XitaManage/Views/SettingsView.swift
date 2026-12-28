@@ -428,7 +428,7 @@ public struct SettingsView: View {
             .opacity(on ? 1 : 0.5)
             if let efforts = sections.efforts {
                 EffortMenu(selection: Binding(get: { s.effort ?? "" }, set: { saveSectionEffort(s.id, $0) }), efforts: efforts,
-                           defaultLabel: "생각 깊이: 기본")
+                           defaultLabel: "생각 깊이: 기본" + (s.defaultEffort.map { " (\($0))" } ?? ""))
                 .help("\(s.label) 생각 깊이")
                 .fixedSize()
                 .opacity(on ? 1 : 0.5)
